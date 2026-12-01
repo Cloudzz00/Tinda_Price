@@ -1,12 +1,15 @@
 """Role-based access control (TOGAF Phase B actors -> enforced in code).
 
-  admin        market office / system admin: users, model retraining,
-               approving vendor price reports, architecture governance.
-  supplier     a bagsakan vendor: submits daily price reports for their
-               own market stall and reads the public price board. Never
-               sees a store's margins or selling prices.
-  store_owner  sari-sari store / carinderia owner: forecasts, sourcing,
-               margin control, watchlist alerts, repricing.
+  admin        Market Administrator: full system management - commodities,
+               markets, users, dataset uploads, alert rules, model retraining,
+               audit trail.
+  supplier     Bagsakan Vendor: submits and monitors prices for the market
+               they are assigned to, and records arrivals there. Reads the
+               public price board; never sees other vendors' drafts.
+  store_owner  Market Price Monitor: verifies vendor submissions, monitors
+               market data, forecasts, alerts, comparisons and reports.
+               The role key stays store_owner so existing accounts keep
+               working; only the label changed.
 """
 from datetime import datetime
 from functools import wraps
@@ -17,7 +20,8 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from . import db
 
 ROLES = ("admin", "supplier", "store_owner")
-ROLE_LABELS = {"admin": "Admin", "supplier": "Bagsakan Vendor", "store_owner": "Store Owner"}
+ROLE_LABELS = {"admin": "Market Administrator", "supplier": "Bagsakan Vendor",
+               "store_owner": "Market Price Monitor"}
 
 
 def create_user(username, password, role, display_name="", market_id=None, db_path=None):

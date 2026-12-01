@@ -23,7 +23,7 @@ import numpy as np
 from . import __version__, analytics, datastore, db, models
 from .db import ROOT
 
-PUBLIC_ENDPOINTS = {"api_login", "api_logout", "api_session", "api_health"}
+PUBLIC_ENDPOINTS = {"api_login", "api_logout", "api_session", "api_health", "api_landing_board"}
 
 PRINCIPLES = [
     dict(id="P1", name="Single source of truth",
@@ -32,62 +32,78 @@ PRINCIPLES = [
          implication="No module keeps its own copy of prices; caches are rebuilt from SQLite."),
     dict(id="P2", name="Least privilege by role",
          statement="Each actor sees and changes only what their role is responsible for.",
-         rationale="A vendor must not see a store's margins; a store owner can't approve market data.",
+         rationale="A vendor must not verify its own submissions; a monitor must not change master data.",
          implication="Every API route declares its allowed roles and is enforced server-side."),
     dict(id="P3", name="Evidence-based forecasting",
          statement="A model is only trusted after it beats a naive baseline on unseen data.",
-         rationale="Store owners act on forecasts with real money.",
+         rationale="Market actors act on forecasts with real money; forecasts are never presented as guarantees.",
          implication="Holdout backtests, skill scores and calibrated intervals are published for every model."),
     dict(id="P4", name="Explainable alerts",
-         statement="Every alert says why it fired and what most likely caused it.",
-         rationale="An unexplained red badge is ignored; a typhoon-attributed one is acted on.",
-         implication="The anomaly detector attributes causes and is scored against planted ground truth."),
+         statement="Every alert names the rule that fired, the measured change and the likely cause.",
+         rationale="An unexplained red badge is ignored; a rule with a stated threshold can be audited.",
+         implication="Alert rules are configurable and reviewable; the anomaly detector is scored against planted truth."),
     dict(id="P5", name="Traceable change",
-         statement="Every price change, approval and retraining is attributable to a user and time.",
+         statement="Every price change, verification, master-data edit, arrival and report is attributable to a user and time.",
          rationale="Accountability carried over from v1's updated_by / recorded_by columns.",
          implication="All writes go through the audit log."),
 ]
 
 STAKEHOLDERS = [
-    dict(name="Sari-sari store owners / carinderias", concern="Buy at the right time and place; protect margins",
-         role="store_owner", engagement="Primary user"),
-    dict(name="Bagsakan vendors", concern="Get their prices on the board quickly and fairly", role="supplier",
+    dict(name="Market Price Monitors", concern="Verify vendor submissions; watch prices, supply and alerts",
+         role="store_owner", engagement="Primary analyst"),
+    dict(name="Bagsakan vendors", concern="Submit and monitor prices for their assigned market", role="supplier",
          engagement="Data provider"),
-    dict(name="Market office / LGU administrator", concern="Trustworthy price data; detect hoarding and manipulation",
+    dict(name="Market Administrators (market office / LGU)",
+         concern="Full system management; trustworthy data; detect hoarding and manipulation",
          role="admin", engagement="Owner & governance"),
-    dict(name="Consumers", concern="Stable, fair palengke prices", role=None, engagement="Indirect beneficiary"),
+    dict(name="Buyers and traders", concern="Know where and when to buy, and what supply looks like",
+         role=None, engagement="Indirect beneficiary"),
     dict(name="Academic panel (System Integration & Architecture)", concern="Sound EA method: TOGAF ADM, RAD, CRISP-DM",
          role=None, engagement="Reviewer"),
 ]
 
 CAPABILITIES = [
-    dict(name="Price Monitoring", desc="Daily bagsakan price board across 6 markets x 36 commodities",
+    dict(name="Price Monitoring", desc="Daily bagsakan price board across the active markets and commodities",
          page="board", roles=["admin", "supplier", "store_owner"], module="analytics.board"),
     dict(name="Market Intelligence Dashboard", desc="Bagsakan Price Index, movers, heatmap, outlook",
          page="dashboard", roles=["admin", "store_owner"], module="analytics.dashboard"),
-    dict(name="Price Forecasting", desc="5 models, backtested, 30-day horizon with 80% intervals",
+    dict(name="Commodity Management", desc="Register, edit and archive commodities; price history per market",
+         page="commodities", roles=["admin", "store_owner", "supplier"], module="tinda.catalog"),
+    dict(name="Market Management", desc="Register, edit, activate or deactivate bagsakan markets; market details",
+         page="markets", roles=["admin", "store_owner", "supplier"], module="tinda.catalog, tinda.market"),
+    dict(name="Supply and Arrivals", desc="Record and correct arrivals; daily, weekly and monthly supply volumes",
+         page="supply", roles=["admin", "store_owner", "supplier"], module="tinda.supply"),
+    dict(name="Price Alerts", desc="Configurable monitoring rules; alert history; mark as reviewed",
+         page="alerts", roles=["admin", "store_owner"], module="tinda.alerts"),
+    dict(name="Price Forecasting", desc="5 models, backtested; 7/14/30-day forecasts with 80% intervals",
          page="forecast", roles=["admin", "store_owner"], module="models"),
-    dict(name="Anomaly & Hoarding Detection", desc="Robust z-score + cross-market outliers with cause attribution",
-         page="alerts", roles=["admin", "store_owner"], module="analytics.anomalies"),
-    dict(name="Margin Control", desc="v1 variance-flagging, now fed by live wholesale costs and forecasts",
-         page="margins", roles=["admin", "store_owner"], module="analytics.margins"),
-    dict(name="Smart Sourcing", desc="Landed-cost optimizer: which bagsakan to buy a basket from",
-         page="sourcing", roles=["admin", "store_owner"], module="static/app.js (sourcing)"),
-    dict(name="Scenario Simulation", desc="Typhoon / fuel / demand shocks on the store basket",
-         page="simulator", roles=["admin", "store_owner"], module="static/app.js (simulator)"),
-    dict(name="Vendor Price Reporting", desc="Vendors submit prices; model-validated; admin approves",
-         page="reports", roles=["admin", "supplier"], module="analytics.validate_report"),
+    dict(name="Market Comparison", desc="Cheapest and most expensive market per commodity; price differences",
+         page="comparison", roles=["admin", "store_owner", "supplier"], module="tinda.market"),
+    dict(name="Supply and Market Insights", desc="Supply availability, supply trends, price-supply relationship",
+         page="insights", roles=["admin", "store_owner"], module="tinda.supply"),
+    dict(name="Price Scenario Analysis", desc="What-if price and supply shocks using an estimated price elasticity",
+         page="scenarios", roles=["admin", "store_owner"], module="tinda.supply.scenario_base"),
+    dict(name="Price Submissions", desc="Vendors submit prices; model-checked; monitors verify or reject",
+         page="submissions", roles=["admin", "store_owner", "supplier"], module="analytics.validate_report"),
+    dict(name="Market Reports", desc="Seven report types, exported as CSV or printed to PDF",
+         page="reports", roles=["admin", "store_owner"], module="tinda.reports"),
+    dict(name="Dataset Management", desc="Upload and validate price data; raw, cleaned and processed views",
+         page="dataset", roles=["admin", "store_owner", "supplier"], module="tinda.ingest"),
     dict(name="Architecture Governance", desc="This TOGAF repository, compliance checks, traceability",
          page="architecture", roles=["admin", "store_owner", "supplier"], module="togaf"),
 ]
 
 VALUE_STREAM = [
-    dict(step="Vendor reports today's price", actor="Bagsakan vendor", system="POST /api/reports"),
-    dict(step="Model validates against expected price", actor="System", system="analytics.validate_report"),
-    dict(step="Admin approves into the price board", actor="Admin", system="POST /api/reports/<id>/review"),
-    dict(step="Anomaly detector & models refresh", actor="System", system="datastore / models.train"),
-    dict(step="Store owner gets margin & buy/wait alerts", actor="Store owner", system="/api/margins, /api/forecast"),
-    dict(step="Store owner reprices or buys", actor="Store owner", system="PUT /api/margins/<id>"),
+    dict(step="Vendor submits today's price", actor="Bagsakan vendor", system="POST /api/reports"),
+    dict(step="Model checks the price against the expected price", actor="System",
+         system="analytics.validate_report"),
+    dict(step="Monitor or admin verifies it onto the price board", actor="Market Price Monitor",
+         system="POST /api/reports/<id>/review"),
+    dict(step="Alert rules and models refresh", actor="System", system="tinda.alerts / datastore / models.train"),
+    dict(step="Monitor reviews alerts and compares markets", actor="Market Price Monitor",
+         system="/api/alerts, /api/market-comparison"),
+    dict(step="Arrivals recorded and reports exported", actor="Monitor or vendor",
+         system="POST /api/arrivals, POST /api/market-reports"),
 ]
 
 GAPS = [
@@ -97,21 +113,25 @@ GAPS = [
     dict(area="Forecasting", baseline="Moving average + linear regression, no validation",
          target="+ Holt-Winters, global gradient boosting, ensemble; holdout backtest; prediction intervals",
          gap="Seasonality, exogenous drivers, accuracy evidence", status="closed"),
-    dict(area="Alerts", baseline="Margin-below-threshold flag only",
-         target="+ anomaly/hoarding detection with cause attribution and measured recall/precision",
+    dict(area="Alerts", baseline="Single threshold flag",
+         target="Configurable rules (increase, decrease, unusual move, supply drop, market gap) + anomaly detection "
+                "with cause attribution, measured recall/precision",
          gap="Market-side abnormal price detection", status="closed"),
-    dict(area="Decision support", baseline="Store owner reads history and decides alone",
-         target="Buy-now/wait recommendations, suggested retail price, sourcing optimizer, scenario simulator",
-         gap="Prescriptive analytics", status="closed"),
-    dict(area="Data capture", baseline="Supplier edits own product cost",
-         target="Vendor price reports validated by the model, approved by admin",
+    dict(area="Decision support", baseline="Users read history and decide alone",
+         target="Forecast-based guidance (not guarantees), market comparison, supply insights, scenario analysis",
+         gap="Prescriptive analytics with stated limits", status="closed"),
+    dict(area="Data capture", baseline="Ad-hoc price reporting",
+         target="Vendor submissions checked by the model and verified by a monitor; dataset uploads validated row by row",
          gap="Crowdsourced, validated market data", status="closed"),
+    dict(area="Master data", baseline="Fixed list of markets and commodities in the seed file",
+         target="Register, edit and archive commodities and markets from the app, audited",
+         gap="Administration without code changes", status="closed"),
     dict(area="Architecture", baseline="TOGAF documented in slides/README only",
          target="Live TOGAF repository inside the app with compliance checks & traceability",
          gap="Governance visibility", status="closed"),
     dict(area="Real price feed", baseline="None", target="Daily ingestion of DA Bantay Presyo / PSA price feeds",
          gap="Replace synthetic data with official feeds", status="open"),
-    dict(area="Channels", baseline="Web only", target="SMS / Messenger alerts for vendors and store owners",
+    dict(area="Channels", baseline="Web only", target="SMS / Messenger alerts for vendors and monitors",
          gap="Low-bandwidth notification channel", status="open"),
 ]
 
@@ -124,13 +144,15 @@ ROADMAP = [
          start="2026-11", end="2026-11", status="done"),
     dict(wp="WP4", name="Model suite + backtesting + intervals (CRISP-DM modeling/evaluation)",
          transition="Transition 2", start="2026-11", end="2026-11", status="done"),
-    dict(wp="WP5", name="Anomaly detection, margin control v2, sourcing & simulator", transition="Transition 2",
-         start="2026-11", end="2026-11", status="done"),
-    dict(wp="WP6", name="Live TOGAF repository & governance checks", transition="Target", start="2026-11",
+    dict(wp="WP5", name="Anomaly detection, market comparison, supply insights, scenario analysis",
+         transition="Transition 2", start="2026-11", end="2026-11", status="done"),
+    dict(wp="WP6", name="Master data, supply & arrivals, alert rules, market reports, dataset upload",
+         transition="Transition 2", start="2026-12", end="2026-12", status="done"),
+    dict(wp="WP7", name="Live TOGAF repository & governance checks", transition="Target", start="2026-11",
          end="2026-12", status="done"),
-    dict(wp="WP7", name="Official price-feed integration (DA Bantay Presyo)", transition="Future",
+    dict(wp="WP8", name="Official price-feed integration (DA Bantay Presyo)", transition="Future",
          start="2027-01", end="2027-03", status="planned"),
-    dict(wp="WP8", name="SMS / Messenger alert channel", transition="Future", start="2027-02", end="2027-04",
+    dict(wp="WP9", name="SMS / Messenger alert channel", transition="Future", start="2027-02", end="2027-04",
          status="planned"),
 ]
 
@@ -147,15 +169,31 @@ REQUIREMENTS = [
      "GET /api/models", "test_backtest_beats_naive"),
     ("FR-06", "Detect abnormal price movements and attribute a likely cause", "C-App", "analytics.anomalies",
      "GET /api/anomalies", "test_detector_recall"),
-    ("FR-07", "Flag store items whose margin fell below the minimum (v1 variance module)", "B",
-     "analytics.margins", "GET /api/margins", "test_margin_flags"),
-    ("FR-08", "Recommend buy-now / wait / hold and a suggested retail price", "B", "analytics.recommend",
-     "GET /api/forecast/<c>/<m>", "test_recommendation_rules"),
-    ("FR-09", "Let vendors report prices; validate against the model; admin approves", "B",
-     "analytics.validate_report", "POST /api/reports", "test_vendor_report_flow"),
+    ("FR-07", "Configurable price monitoring rules: increase, decrease, unusual move, supply drop, market gap",
+     "B", "tinda.alerts", "GET/POST /api/alert-rules, GET /api/alerts", "test_alert_rules"),
+    ("FR-08", "Recommend buy-now / wait / hold, stated as forecast guidance and not a guarantee", "B",
+     "analytics.recommend", "GET /api/forecast/<c>/<m>", "test_recommendation_rules"),
+    ("FR-09", "Vendors submit prices; model checks them; monitors verify, reject or correct them", "B",
+     "analytics.validate_report", "POST /api/reports, PUT /api/reports/<id>", "test_vendor_report_flow"),
     ("FR-10", "Predictive watchlist alerts (when a target price is expected to be hit)", "B",
      "analytics.watchlist", "GET /api/watchlist", "test_watchlist"),
     ("FR-11", "Export price data as CSV", "C-Data", "app.export_csv", "GET /api/export.csv", "test_export_csv"),
+    ("FR-12", "Register, edit and archive commodities; view details and price history", "B", "tinda.catalog",
+     "/api/catalog/commodities", "test_commodity_crud"),
+    ("FR-13", "Register, edit and activate or deactivate bagsakan markets; market details", "B", "tinda.catalog",
+     "/api/catalog/markets, /api/markets/<id>", "test_market_crud"),
+    ("FR-14", "Record and correct arrivals; daily, weekly and monthly supply by commodity and market", "C-Data",
+     "tinda.supply", "/api/arrivals", "test_arrivals"),
+    ("FR-15", "Compare a commodity across markets: cheapest, most expensive, differences, history", "B",
+     "tinda.market", "GET /api/market-comparison", "test_market_comparison"),
+    ("FR-16", "Supply insights: availability, trends, supply by market, price-supply relationship", "C-App",
+     "tinda.supply", "GET /api/insights", "test_supply_insights"),
+    ("FR-17", "Price scenario analysis from an estimated, not assumed, price elasticity", "C-App",
+     "tinda.supply.scenario_base", "GET /api/scenarios", "test_scenarios"),
+    ("FR-18", "Seven market report types exported to CSV (PDF via print)", "B", "tinda.reports",
+     "POST /api/market-reports", "test_market_reports"),
+    ("FR-19", "Upload a price CSV; validate row by row; import valid, new rows only", "C-Data", "tinda.ingest",
+     "POST /api/dataset/upload", "test_dataset_upload"),
     ("NFR-01", "Role-based access enforced server-side on every API route", "G", "auth.require",
      "all /api/*", "test_role_boundaries"),
     ("NFR-02", "Every write is audited with user and timestamp", "G", "auth.audit", "GET /api/audit",
@@ -176,7 +214,7 @@ def _pkg(name):
 def _test_names():
     names = set()
     for f in (ROOT / "tests").glob("test_*.py"):
-        names |= set(re.findall(r"def (test_\w+)", f.read_text()))
+        names |= set(re.findall(r"def (test_\w+)", f.read_text(encoding="utf-8")))
     return names
 
 
@@ -220,7 +258,7 @@ def data_quality(db_path=None):
 def compliance(app, db_path=None):
     routes = _routes(app)
     unguarded = [r["path"] for r in routes if "UNGUARDED" in r["roles"]]
-    margin_roles = next((r["roles"] for r in routes if r["path"] == "/api/margins"), [])
+    review_roles = next((r["roles"] for r in routes if r["path"] == "/api/reports/<int:rid>/review"), [])
     fc = models.get(db_path)
     st = datastore.get(db_path)
     best = min((l for l in fc["leaderboard"] if l["model"] != "NAIVE"), key=lambda l: l["mape"])
@@ -233,8 +271,8 @@ def compliance(app, db_path=None):
     checks = [
         ("P2", "Every API route enforces authentication or is explicitly public",
          not unguarded, f"{len(routes)} routes, {len(unguarded)} unguarded" + (f": {unguarded}" if unguarded else "")),
-        ("P2", "Vendors cannot read store margins", "supplier" not in margin_roles,
-         f"/api/margins allows {margin_roles}"),
+        ("P2", "Vendors cannot verify price submissions", "supplier" not in review_roles,
+         f"/api/reports/<id>/review allows {review_roles}"),
         ("P3", "Best model beats the naive baseline on unseen data", best["skill"] > 0,
          f"{best['model']} skill {best['skill']}% vs naive"),
         ("P3", "Forecast accuracy SLA: best model MAPE <= 6%", best["mape"] <= 6,
@@ -277,9 +315,9 @@ def change_requests(db_path=None):
                         title="Models are stale", detail=f"Last trained {age} days ago. Retrain.", status="open"))
     pending = db.one("SELECT COUNT(*) AS n FROM price_reports WHERE status = 'pending'", db_path=db_path)["n"]
     if pending:
-        crs.append(dict(id=f"CR-{len(crs) + 1:02d}", source="Vendor reports", priority="medium",
+        crs.append(dict(id=f"CR-{len(crs) + 1:02d}", source="Price submissions", priority="medium",
                         title=f"{pending} vendor price report(s) awaiting review",
-                        detail="Approve or reject on the Vendor Reports page.", status="open"))
+                        detail="Verify or reject on the Price Submissions page.", status="open"))
     history = db.rows(
         "SELECT a.at, a.action, a.detail, u.display_name AS user FROM audit_log a "
         "LEFT JOIN users u ON u.id = a.user_id ORDER BY a.id DESC LIMIT 25", db_path=db_path)
@@ -289,8 +327,8 @@ def change_requests(db_path=None):
 def repository(app, db_path=None):
     st = datastore.get(db_path)
     fc = models.get(db_path)
-    tables = ["markets", "commodities", "prices", "events", "users", "store_profile", "store_items",
-              "price_reports", "watchlist", "audit_log", "model_cache"]
+    tables = ["markets", "commodities", "prices", "arrivals", "events", "users", "price_reports", "watchlist",
+              "alert_rules", "alert_reviews", "dataset_uploads", "audit_log", "model_cache"]
     counts = {t: db.one(f"SELECT COUNT(*) AS n FROM {t}", db_path=db_path)["n"] for t in tables}
     db_file = Path(db_path or db.DEFAULT_DB_PATH)
     tests = _test_names()
@@ -301,7 +339,7 @@ def repository(app, db_path=None):
     components = []
     for f in sorted((ROOT / "tinda").glob("*.py")) + [ROOT / "app.py", ROOT / "static" / "app.js"]:
         if f.exists():
-            text = f.read_text()
+            text = f.read_text(encoding="utf-8")
             doc = re.search(r'"""(.+?)(?:\n|""")', text)
             components.append(dict(file=str(f.relative_to(ROOT)), loc=text.count("\n"),
                                    purpose=doc.group(1).strip() if doc else "Single-page front end"))
@@ -329,15 +367,16 @@ def repository(app, db_path=None):
                     dict(goal="Market coverage", kpi="Commodity x market series monitored", target=">= 150",
                          actual=str(fc["n_series"]), met=fc["n_series"] >= 150)]),
         dict(key="B", name="Phase B", title="Business Architecture",
-             summary="Business capabilities, the roles that use them, and the vendor-to-store value stream.",
+             summary="Business capabilities, the roles that use them, and the vendor-to-monitor value stream.",
              capabilities=CAPABILITIES, value_stream=VALUE_STREAM),
         dict(key="C-Data", name="Phase C", title="Data Architecture",
              summary="One SQLite repository; prices are loaded into an in-memory (commodity x market x day) cube "
-                     "for analytics.",
+                     "for analytics. Only active entities with full history enter the cube.",
              entities=[dict(entity=t, rows=counts[t]) for t in tables],
-             relationships=["markets 1-* prices", "commodities 1-* prices", "commodities 1-1 store_items",
-                            "users 1-* price_reports", "users 1-* watchlist", "users 1-* audit_log",
-                            "markets 1-* users (vendor stall)"],
+             relationships=["markets 1-* prices", "commodities 1-* prices", "markets 1-* arrivals",
+                            "commodities 1-* arrivals", "users 1-* price_reports", "users 1-* watchlist",
+                            "users 1-* audit_log", "markets 1-* users (vendor assignment)",
+                            "commodities 1-* alert_rules", "alert_rules 1-* alert_reviews (by event key)"],
              quality=data_quality(db_path),
              dataset=dict(start=st.dates[0], end=st.as_of, days=st.T, markets=len(st.markets),
                           commodities=len(st.commodities), synthetic=True)),
@@ -370,8 +409,58 @@ def repository(app, db_path=None):
              summary="Every requirement traced to the module, interface and unit test that satisfy it.",
              requirements=reqs),
     ]
+    system = dict(
+        layers=[
+            dict(name="Browser", detail="Single-page app (static/app.js, styles.css): role-aware navigation, pages, "
+                                        "Chart.js charts, print-ready reports"),
+            dict(name="Web API", detail="Flask JSON routes (app.py). Every route declares its roles and is enforced "
+                                        "server-side; session cookie login"),
+            dict(name="Application services", detail="tinda.analytics, catalog, market, supply, alerts, reports, "
+                                                     "ingest - one module per business capability"),
+            dict(name="Analytics core", detail="datastore: the price cube (commodity x market x day). models: "
+                                               "forecasts per series, cached"),
+            dict(name="Persistence", detail="SQLite (tinda_bagsakan.db): prices, arrivals, master data, alert rules, "
+                                            "uploads, watchlists, audit log, model cache"),
+        ],
+        dataflow=[
+            dict(step="Sources", detail="Synthetic bagsakan dataset (data/*.csv), vendor price submissions, CSV uploads, "
+                                        "recorded arrivals"),
+            dict(step="Validation", detail="Submissions are checked against the model's expected price (z-score). "
+                                           "Uploads are checked row by row"),
+            dict(step="Verification", detail="A monitor or admin verifies or rejects a submission. Verified rows become "
+                                             "prices with source = vendor"),
+            dict(step="Storage", detail="prices, arrivals, alert rules and reviews, uploads and the audit trail in SQLite"),
+            dict(step="Cube", detail="Active markets and commodities with full history are loaded as dense "
+                                     "(commodity x market x day) arrays"),
+            dict(step="Analysis", detail="Price board, index, market comparison, supply insights, price elasticities, "
+                                         "alert rules and the anomaly detector"),
+            dict(step="Models", detail="Five forecasters per series, scored on a 28-day holdout and refit on all data"),
+            dict(step="Presentation", detail="Pages, alert feed, market reports (CSV, or print to PDF)"),
+        ],
+        preprocessing=[
+            "Parse and type-check every field (dates as YYYY-MM-DD, prices as positive numbers)",
+            "Normalise codes: trim and upper-case market and commodity codes",
+            "Check price ranges: low <= average <= high, all above zero",
+            "Reject duplicates inside an upload; skip rows already in the dataset (never overwrite history)",
+            "Keep only active markets and commodities with at least 90% of the longest history",
+            "Pivot into the (commodity x market x day) cube and keep days where every series has a price",
+            "Log-transform prices; build momentum, mean-reversion, volatility, typhoon, calendar and last-year features",
+        ],
+        ml=[
+            "Split: history up to 28 days before the latest date trains; the last 28 days are the holdout",
+            "Models: moving average (MA), linear trend (LR), damped Holt-Winters (HW, grid-searched), one global "
+            "gradient-boosting model (GBM), inverse-MAPE ensemble (ENS)",
+            "Evaluate on the holdout: MAE, RMSE, MAPE, skill vs. the naive 'price stays the same' forecast, and 80% "
+            "interval coverage",
+            "Select the best model per series by holdout MAPE; ENS weights come from an earlier validation window",
+            "Refit on all data and forecast 30 days ahead; forecasts are shown as estimates, never guarantees",
+            "Monitor: the Models page flags a series as stale when newer data exists; admins retrain on demand",
+            "Price scenarios use an elasticity estimated from arrivals and prices, with its fit reported",
+        ],
+        tables=[dict(table=t, rows=counts[t]) for t in tables],
+    )
     passed = sum(c["passed"] for c in compliance_checks)
-    return dict(version=__version__, generated_at=datetime.now().isoformat(timespec="seconds"),
+    return dict(version=__version__, generated_at=datetime.now().isoformat(timespec="seconds"), system=system,
                 score=dict(compliance_passed=passed, compliance_total=len(compliance_checks),
                            requirements_verified=sum(r["status"] == "verified" for r in reqs),
                            requirements_total=len(reqs), open_change_requests=len(crs)),

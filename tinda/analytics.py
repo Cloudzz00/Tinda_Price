@@ -1,8 +1,9 @@
 """Analytics services behind the dashboard, price board, commodity pages,
-anomaly detector, margin control (the v1 variance-flagging module, now fed
-by bagsakan wholesale costs), buy/wait recommendations and watchlists."""
+the anomaly detector, buy/wait recommendations and watchlists. Market
+comparison, supply insights, alerts and reports live in their own modules."""
 from __future__ import annotations
 
+from collections import Counter
 from datetime import date, timedelta
 
 import numpy as np
@@ -73,13 +74,16 @@ def dashboard(db_path=None):
     fc = models.get(db_path)
     outlook = []
     for i, c in enumerate(st.commodities):
-        moves = []
+        moves, bands = [], []
         for j, m in enumerate(st.markets):
             s = fc["series"][f"{c['id']}-{m['id']}"]
-            f = s["models"][s["best"]]["forecast"]
-            moves.append(np.mean(f[7:14]) / st.avg[i, j, -1] - 1)
-        outlook.append(dict(**_commodity_public(c), price=_r(nat[i, -1]),
-                            expected_14d=_r(float(np.mean(moves)) * 100)))
+            b = s["models"][s["best"]]
+            moves.append(np.mean(b["forecast"][7:14]) / st.avg[i, j, -1] - 1)
+            # half-width of the 80% band over the second week, as a share of the forecast
+            bands.append((np.mean(b["upper"][7:14]) - np.mean(b["lower"][7:14])) / (2 * np.mean(b["forecast"][7:14])) * 100)
+        exp14 = float(np.mean(moves)) * 100
+        outlook.append(dict(**_commodity_public(c), price=_r(nat[i, -1]), expected_14d=_r(exp14),
+                            predicted_14d=_r(nat[i, -1] * (1 + exp14 / 100)), band_pct=_r(float(np.mean(bands)))))
     outlook.sort(key=lambda x: -abs(x["expected_14d"]))
 
     an = anomalies(db_path, days=7)
@@ -91,17 +95,46 @@ def dashboard(db_path=None):
     best = min((l for l in fc["leaderboard"] if l["model"] != "NAIVE"), key=lambda l: l["mape"])
     up = sum(1 for m in movers if m["chg_7d"] > 0.5)
     down = sum(1 for m in movers if m["chg_7d"] < -0.5)
+    best_entry = next(l for l in fc["leaderboard"] if l["model"] == best["model"])
+    sev = Counter(a["severity"] for a in an["items"])
+
+    # highest and lowest priced markets: average premium over the national price, across commodities
+    prem = np.array([np.mean(st.avg[:, j, -1] / nat[:, -1] - 1) * 100 for j in range(len(st.markets))])
+    order = np.argsort(prem)
+
+    def _mkt(j):
+        return dict(code=st.markets[j]["code"], name=st.markets[j]["name"], vs_national=_r(prem[j]))
+
+    # latest price updates: the biggest one-day moves across commodity-market pairs
+    d1 = (st.avg[:, :, -1] / st.avg[:, :, -2] - 1) * 100
+    updates = []
+    for k in np.argsort(-np.abs(d1), axis=None)[:6]:
+        i, j = divmod(int(k), len(st.markets))
+        updates.append(dict(commodity=st.commodities[i]["name"], unit=st.commodities[i]["unit"],
+                            market=st.markets[j]["code"], price=_r(st.avg[i, j, -1]), chg_1d=_r(d1[i, j])))
+
+    # recent vendor submissions; reporter names are left out because this view is shared with store owners
+    recent = db.rows(
+        "SELECT r.date, r.price_avg, r.expected_price, r.verdict, r.status, r.reported_at, "
+        "c.name AS commodity, c.unit, m.code AS market FROM price_reports r "
+        "JOIN commodities c ON c.id = r.commodity_id JOIN markets m ON m.id = r.market_id "
+        "ORDER BY r.id DESC LIMIT 5", db_path=db_path)
+
     return dict(
         as_of=st.as_of,
         kpis=dict(bpi=_r(bpi[-1]), bpi_7d=_pct(bpi[-1], bpi[-8]), bpi_30d=_pct(bpi[-1], bpi[-31]),
                   bpi_yoy=_pct(bpi[-1], bpi[-366]), rising=up, falling=down, stable=len(movers) - up - down,
-                  alerts_7d=an["total"], high_alerts_7d=sum(1 for a in an["items"] if a["severity"] == "high"),
+                  alerts_7d=an["total"], high_alerts_7d=sev.get("high", 0), alerts_medium_7d=sev.get("medium", 0),
                   best_model=best["model"], best_model_label=best["label"], best_mape=best["mape"],
-                  best_skill=best["skill"], arrivals_7d=int(vol_total[-7:].sum()),
+                  best_mae=best_entry["mae"], best_rmse=best_entry["rmse"], best_skill=best["skill"],
+                  markets=len(st.markets), commodities=len(st.commodities),
+                  arrivals_7d=int(vol_total[-7:].sum()),
                   arrivals_chg=_pct(vol_total[-7:].sum(), vol_total[-14:-7].sum())),
         bpi=dict(dates=st.dates, values=np.round(bpi, 2).tolist(),
                  categories={k: np.round(v, 2).tolist() for k, v in cat_idx.items()}),
-        gainers=list(reversed(by7[-6:])), losers=by7[:6], movers=movers,
+        gainers=list(reversed(by7[-5:])), losers=by7[:5], movers=movers,
+        markets_rank=dict(highest=[_mkt(j) for j in order[::-1][:2]], lowest=[_mkt(j) for j in order[:2]]),
+        updates=updates, recent_reports=recent,
         heatmap=dict(markets=[m["code"] for m in st.markets], rows=heat),
         outlook=outlook[:8], alerts=an["items"][:8], typhoons=recent_typh,
         events=[dict(name=e["name"], type=e["type"], start=e["start_date"], end=e["end_date"],
@@ -110,10 +143,50 @@ def dashboard(db_path=None):
     )
 
 
+def dashboard_chart(commodity_id=None, market_id=None, days=365, db_path=None):
+    """Main dashboard chart. Without a commodity: the Bagsakan Price Index for the chosen market (or all
+    markets). With a commodity: its actual price history, the 28-day backtest of the best model, and the
+    30-day forecast with its 80% band. Without a market the commodity is the national average, and the
+    forecast is the mean of the market forecasts."""
+    st = datastore.get(db_path)
+    n = max(30, min(int(days), st.T))
+    dates = st.dates[-n:]
+    if not commodity_id:
+        avg = st.national() if not market_id else st.avg[:, st.m_index(market_id), :]
+        bpi = _index(avg)
+        cats = sorted({c["category"] for c in st.commodities})
+        cat_idx = {cat: _index(avg[[i for i, c in enumerate(st.commodities) if c["category"] == cat]])
+                   for cat in cats}
+        return dict(mode="index", dates=dates, values=np.round(bpi[-n:], 2).tolist(),
+                    categories={k: np.round(v[-n:], 2).tolist() for k, v in cat_idx.items()})
+    i = st.c_index(commodity_id)
+    c = st.commodities[i]
+    fc = models.get(db_path)
+    if market_id:
+        j = st.m_index(market_id)
+        hist = st.avg[i, j, :]
+        b = fc["series"][f"{c['id']}-{st.markets[j]['id']}"]
+        b = b["models"][b["best"]]
+        fcast, lo, up, bt = b["forecast"], b["lower"], b["upper"], b["backtest"]
+    else:
+        hist = st.national()[i]
+        bs = [fc["series"][f"{c['id']}-{m['id']}"] for m in st.markets]
+        bs = [s["models"][s["best"]] for s in bs]
+        fcast, lo, up, bt = (np.mean([b[k] for b in bs], axis=0).round(2).tolist() for k in
+                             ("forecast", "lower", "upper", "backtest"))
+    return dict(mode="commodity", commodity=_commodity_public(c), unit=c["unit"], dates=dates,
+                actual=np.round(hist[-n:], 2).tolist(), backtest_dates=fc["backtest_dates"], backtest=bt,
+                forecast_dates=fc["forecast_dates"], forecast=fcast, lower=lo, upper=up)
+
+
 # ----------------------------------------------------------------------------- price board
-def board(db_path=None):
+def board(db_path=None, market_id=None, days=1):
+    """Price board. market_id: show that market instead of the national average. days: window for the
+    overall average (1 = the latest day only)."""
     st = datastore.get(db_path)
     nat = st.national()
+    mj = st.m_index(market_id) if market_id else None
+    window = max(1, min(int(days), st.T))
     out = []
     for i, c in enumerate(st.commodities):
         cells = []
@@ -123,12 +196,55 @@ def board(db_path=None):
                               avg=_r(a[-1]), chg_1d=_pct(a[-1], a[-2]), chg_7d=_pct(a[-1], a[-8]),
                               retail=_r(st.retail[i, j, -1]), volume=int(st.volume[i, j, -1])))
         cheapest = min(range(len(st.markets)), key=lambda j: st.avg[i, j, -1])
-        out.append(dict(**_commodity_public(c), national=_r(nat[i, -1]),
-                        chg_1d=_pct(nat[i, -1], nat[i, -2]), chg_7d=_pct(nat[i, -1], nat[i, -8]),
-                        spark=np.round(nat[i, -30:], 2).tolist(), markets=cells,
-                        cheapest_market_id=st.markets[cheapest]["id"]))
+        dearest = max(range(len(st.markets)), key=lambda j: st.avg[i, j, -1])
+        series = nat[i] if mj is None else st.avg[i, mj]
+        today = st.avg[i, :, -1]
+        out.append(dict(**_commodity_public(c), national=_r(series[-1]), overall_avg=_r(series[-window:].mean()),
+                        lowest=_r(today.min()), highest=_r(today.max()), difference=_r(today.max() - today.min()),
+                        previous=_r(series[-2]), current=_r(series[-1]), last_updated=st.as_of,
+                        chg_1d=_pct(series[-1], series[-2]), chg_7d=_pct(series[-1], series[-8]),
+                        spark=np.round(series[-30:], 2).tolist(), markets=cells,
+                        cheapest_market_id=st.markets[cheapest]["id"], dearest_market_id=st.markets[dearest]["id"]))
     return dict(as_of=st.as_of, markets=[{k: m[k] for k in ("id", "code", "name")} for m in st.markets],
                 rows=out)
+
+
+# public sign-in page: four staple commodities, national average only (nothing per-market or private)
+LANDING_NAMES = ("Red Onion (Local)", "Tomato", "Cabbage (Scorpio)", "Rice (Well-Milled)")
+
+
+def landing_board(db_path=None):
+    b = board(db_path)
+    rows = {r["name"]: r for r in b["rows"]}
+    return dict(as_of=b["as_of"], rows=[dict(code=rows[n]["code"], name=n, unit=rows[n]["unit"],
+                                             price=rows[n]["national"], chg_1d=rows[n]["chg_1d"])
+                                        for n in LANDING_NAMES if n in rows])
+
+
+# ----------------------------------------------------------------------------- bagsakan vendor dashboard
+def vendor_dashboard(user, db_path=None):
+    st = datastore.get(db_path)
+    mid = user["market_id"]
+    # a market that is inactive or has no full history yet has no board to show
+    j = st.m_index(mid) if mid in {m["id"] for m in st.markets} else None
+    cols = ("r.id, r.date, r.price_low, r.price_high, r.price_avg, r.expected_price, r.z_score, r.verdict, "
+            "r.status, r.reported_at, r.note, c.name AS commodity, c.unit")
+    mine = db.rows(f"SELECT {cols} FROM price_reports r JOIN commodities c ON c.id = r.commodity_id "
+                   "WHERE r.reported_by = ? ORDER BY r.id DESC LIMIT 50", (user["id"],), db_path=db_path)
+    verified = db.rows(f"SELECT {cols}, m.code AS market FROM price_reports r "
+                       "JOIN commodities c ON c.id = r.commodity_id JOIN markets m ON m.id = r.market_id "
+                       "WHERE r.market_id = ? AND r.status = 'approved' ORDER BY r.id DESC LIMIT 20",
+                       (mid,), db_path=db_path) if mid else []
+    updates = []
+    if j is not None:
+        d1 = (st.avg[:, j, -1] / st.avg[:, j, -2] - 1) * 100
+        for i in np.argsort(-np.abs(d1))[:8]:
+            updates.append(dict(commodity=st.commodities[i]["name"], unit=st.commodities[i]["unit"],
+                                price=_r(st.avg[i, j, -1]), chg_1d=_r(d1[i])))
+    market = None if j is None else {k: st.markets[j][k] for k in ("id", "code", "name", "city", "region", "note")}
+    return dict(as_of=st.as_of, market=market, updates=updates, verified=verified, submissions=mine,
+                counts=dict(submissions=len(mine), pending=sum(1 for r in mine if r["status"] == "pending"),
+                            verified=len(verified)))
 
 
 # ----------------------------------------------------------------------------- commodity detail
@@ -361,41 +477,6 @@ def detector_evaluation(db_path=None):
                 method=dict(window_days=60, return_z=4.0, min_return_pct=5, market_z=5.0, min_gap_pct=10))
 
 
-# ----------------------------------------------------------------------------- margin control (v1 variance module)
-def margins(db_path=None):
-    st = datastore.get(db_path)
-    fc = models.get(db_path)
-    items = db.rows(
-        "SELECT si.*, c.name, c.code, c.category, c.unit, m.code AS market_code, m.name AS market_name, "
-        "u.display_name AS updated_by_name FROM store_items si JOIN commodities c ON c.id = si.commodity_id "
-        "JOIN markets m ON m.id = si.market_id LEFT JOIN users u ON u.id = si.updated_by ORDER BY c.category, c.name",
-        db_path=db_path)
-    out = []
-    for it in items:
-        i, j = st.c_index(it["commodity_id"]), st.m_index(it["market_id"])
-        cost = float(st.avg[i, j, -1])
-        margin = (it["selling_price"] - cost) / cost * 100
-        tier = "critical" if margin < 0 else "review" if margin < it["min_margin_pct"] else "healthy"
-        s = fc["series"][f"{it['commodity_id']}-{it['market_id']}"]
-        f = s["models"][s["best"]]["forecast"]
-        cost_14 = float(np.mean(f[:14]))
-        suggested = float(np.ceil(cost_14 * (1 + it["target_margin_pct"] / 100)))
-        alt = int(np.argmin(st.avg[i, :, -1]))
-        out.append(dict(
-            id=it["id"], commodity_id=it["commodity_id"], name=it["name"], code=it["code"],
-            category=it["category"], unit=it["unit"], market_id=it["market_id"], market=it["market_code"],
-            cost=_r(cost), selling_price=it["selling_price"], margin_pct=_r(margin),
-            min_margin_pct=it["min_margin_pct"], target_margin_pct=it["target_margin_pct"], tier=tier,
-            flagged=tier != "healthy", cost_trend_14d=_pct(cost_14, cost), suggested_price=suggested,
-            profit_per_unit=_r(it["selling_price"] - cost), updated_at=it["updated_at"],
-            updated_by=it["updated_by_name"], best_model=s["best"],
-            cheapest_market=st.markets[alt]["code"], cheapest_cost=_r(st.avg[i, alt, -1])))
-    out.sort(key=lambda x: x["margin_pct"])
-    return dict(as_of=st.as_of, items=out, flagged=sum(1 for x in out if x["flagged"]),
-                critical=sum(1 for x in out if x["tier"] == "critical"),
-                avg_margin=_r(np.mean([x["margin_pct"] for x in out])))
-
-
 # ----------------------------------------------------------------------------- watchlist (predictive alerts)
 def watchlist(user_id, db_path=None):
     st = datastore.get(db_path)
@@ -417,36 +498,6 @@ def watchlist(user_id, db_path=None):
                 break
         w.update(price=_r(price), triggered=hit, expected_date=when)
     return rows
-
-
-# ----------------------------------------------------------------------------- sourcing + simulator inputs
-TRANSPORT_SHARE = {"Highland Vegetables": 0.14, "Lowland Vegetables": 0.12, "Spices": 0.08, "Fruits": 0.10,
-                   "Fish & Seafood": 0.09, "Meat & Poultry": 0.05, "Rice & Grains": 0.05, "Eggs": 0.07}
-
-
-def sourcing_inputs(db_path=None):
-    st = datastore.get(db_path)
-    store = db.one("SELECT * FROM store_profile WHERE id = 1", db_path=db_path)
-    items = db.rows("SELECT commodity_id FROM store_items", db_path=db_path)
-    impacts = typhoon_impacts(db_path)
-    return dict(
-        as_of=st.as_of, store=store,
-        markets=[{k: m[k] for k in ("id", "code", "name", "city", "region", "lat", "lon")} for m in st.markets],
-        prices={c["id"]: [_r(st.avg[i, j, -1]) for j in range(len(st.markets))]
-                for i, c in enumerate(st.commodities)},
-        store_basket=[r["commodity_id"] for r in items],
-        transport=dict(per_kg_base=0.8, per_kg_km=0.012, truck_cost_per_km=22.0, road_factor=1.35),
-        locations=[dict(name="Quezon City (Project 4)", lat=14.6280, lon=121.0710),
-                   dict(name="Caloocan (Bagong Silang)", lat=14.7714, lon=121.0453),
-                   dict(name="Manila (Tondo)", lat=14.6194, lon=120.9677),
-                   dict(name="Antipolo, Rizal", lat=14.5864, lon=121.1760),
-                   dict(name="Baguio City", lat=16.4023, lon=120.5960),
-                   dict(name="Dagupan, Pangasinan", lat=16.0433, lon=120.3333),
-                   dict(name="Tarlac City", lat=15.4802, lon=120.5979)],
-        simulator=dict(transport_share=TRANSPORT_SHARE, typhoon_impact=impacts,
-                       commodities=[dict(**_commodity_public(c), sensitivity=c["typhoon_sensitivity"])
-                                    for c in st.commodities]),
-    )
 
 
 # ----------------------------------------------------------------------------- vendor report validation
