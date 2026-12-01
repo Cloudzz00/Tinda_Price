@@ -9,6 +9,7 @@ from the bundle instead of the server (edits stay in the browser tab).
     python scripts/build_demo.py
     cd dist/demo && python -m http.server 8000   # then open http://localhost:8000
 """
+import base64
 import json
 import os
 import shutil
@@ -82,16 +83,20 @@ def main():
 
     css = (ROOT / "static" / "styles.css").read_text()
     js = (ROOT / "static" / "app.js").read_text()
-    page = f"""<title>TINDA-PRICE Bagsakan</title>
+    # the demo ships as a single file, so the logo travels inside it as a data URI
+    logo = "data:image/png;base64," + base64.b64encode((ROOT / "static" / "logo.png").read_bytes()).decode()
+    page = f"""<meta charset="utf-8">
+<title>TINDA-PRICE Bagsakan</title>
 <meta name="claude:viewport-fit-sides" content="cover">
+<link rel="icon" type="image/png" href="{logo}">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@600;700;800&family=JetBrains+Mono:wght@400;600;700&family=Public+Sans:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=Manrope:wght@500;600;700;800&display=swap">
 <style>
 {css}
 </style>
 <div id="app"><div class="loading">Loading TINDA-PRICE Bagsakan…</div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-<script>window.TINDA_DEMO = true; window.TINDA_BUNDLE_URL = "bundle.json";</script>
+<script>window.TINDA_DEMO = true; window.TINDA_BUNDLE_URL = "bundle.json"; window.TINDA_LOGO_URL = "{logo}";</script>
 <script>
 {js}
 </script>

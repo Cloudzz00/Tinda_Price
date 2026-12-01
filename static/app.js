@@ -4,6 +4,8 @@
 (() => {
   "use strict";
   const DEMO = window.TINDA_DEMO === true;
+  // Logo image; the demo build inlines it as a data URI because it ships as one file.
+  const LOGO = window.TINDA_LOGO_URL || "/static/logo.png";
   const S = { user: null, meta: null, cache: {}, charts: [], sel: { c: 1, m: 1 }, models: null, prefill: null };
   let BUNDLE = null;
   const app = document.getElementById("app");
@@ -197,7 +199,7 @@
       interaction: { mode: "index", intersect: false },
       plugins: {
         legend: { display: false },
-        tooltip: { backgroundColor: cssVar("--fg"), titleColor: cssVar("--bg"), bodyColor: cssVar("--bg"), padding: 10, boxPadding: 4, usePointStyle: true,
+        tooltip: { backgroundColor: cssVar("--fg"), titleColor: cssVar("--bg"), bodyColor: cssVar("--bg"), padding: 10, boxPadding: 4, usePointStyle: true, cornerRadius: 6, titleFont: { weight: "600" },
           callbacks: { label: (ctx) => ctx.raw == null || ctx.dataset.noTip ? null : ` ${ctx.dataset.label}: ${yFmt(ctx.raw)}` } },
       },
       scales: {
@@ -260,7 +262,7 @@
       ["vendor", "vendor123", "Bagsakan Vendor", "Mang Ben, Balintawak stall 42: price reports"]];
     app.innerHTML = `<div class="login">
       <section class="login-art">
-        <div class="brand"><div class="brand-mark">T</div><div><div class="brand-name">TINDA-PRICE Bagsakan</div><div class="brand-sub">Wholesale price intelligence</div></div></div>
+        <div class="brand"><img class="brand-mark" src="${LOGO}" alt="" width="52" height="52"><div><div class="brand-name">TINDA-PRICE Bagsakan</div><div class="brand-sub">Wholesale price intelligence</div></div></div>
         <div><h1>Know the bagsakan price before the 3 AM trip.</h1>
           <p>Daily wholesale prices from six bagsakan markets, 30-day forecasts, hoarding alerts and margin control for sari-sari stores and carinderias.</p></div>
         <div class="chalk" aria-label="Sample price board">
@@ -307,7 +309,7 @@
     for (const [k, r] of Object.entries(ROUTES)) if (r.g && r.roles.includes(u.role)) (groups[r.g] = groups[r.g] || []).push([k, r]);
     app.innerHTML = `<div class="shell">
       <aside class="side" id="side">
-        <div class="brand"><div class="brand-mark">T</div><div><div class="brand-name">TINDA-PRICE</div><div class="brand-sub">BAGSAKAN · v2</div></div></div>
+        <div class="brand"><img class="brand-mark" src="${LOGO}" alt="" width="52" height="52"><div><div class="brand-name">TINDA-PRICE</div><div class="brand-sub">BAGSAKAN · v2</div></div></div>
         ${Object.entries(groups).map(([g, rs]) => `<nav class="nav nav-group" aria-label="${g}"><div class="nav-label">${g}</div>${rs.map(([k, r]) => `<a href="#${k}" data-r="${k}">${icon(k)}<span>${r.t}</span>${k === "reports" && u.role === "admin" ? '<span class="badge" id="nav-rep" hidden></span>' : ""}</a>`).join("")}</nav>`).join("")}
         <div class="side-foot">Data as of <strong>${fmtDate(S.meta.as_of)}</strong><br>${S.meta.markets.length} markets · ${S.meta.commodities.length} commodities · synthetic dataset</div>
       </aside>
@@ -366,6 +368,7 @@
     const d = await api("/api/dashboard");
     const k = d.kpis;
     const cats = Object.keys(d.bpi.categories);
+    const omax = Math.max(4, ...d.outlook.map((o) => Math.abs(o.expected_14d || 0)));
     let range = lsGet("dashRange", "365"), on = new Set(lsGet("dashCats", []));
     page.innerHTML = `
       <div class="page-head"><div><div class="eyebrow">Bagsakan market overview</div><h1>Magandang umaga, ${esc(S.user.display_name.split(" ")[0])}</h1>
@@ -379,15 +382,16 @@
         <div class="kpi"><span class="eyebrow">Arrivals · 7 days</span><span class="v">${fmt(k.arrivals_7d / 1e6, 2)}M kg</span><span class="sub">${chg(-k.arrivals_chg)} supply vs last week</span></div>
       </section>
       <section class="grid g-main">
-        <div class="card"><div class="card-head"><div><h2>Bagsakan Price Index</h2><p>Geometric mean of all 36 commodities, volume-weighted across markets. Dec 2024 = 100.</p></div>${rangeSeg("dash-range", range)}</div>
-          <div class="chips" id="cat-chips" style="margin-bottom:10px"></div><div class="chart tall"><canvas id="c-bpi" aria-label="Bagsakan Price Index chart"></canvas></div></div>
+        <div class="card fill"><div class="card-head"><div><h2>Bagsakan Price Index</h2><p>Geometric mean of all 36 commodities, volume-weighted across markets. Dec 2024 = 100.</p></div>${rangeSeg("dash-range", range)}</div>
+          ${legendHtml([["All commodities", "var(--primary)"]])}<div class="chips" id="cat-chips" style="margin-bottom:10px"></div><div class="chart tall"><canvas id="c-bpi" aria-label="Bagsakan Price Index chart"></canvas></div></div>
         <div class="card"><div class="card-head"><div><h2>14-day outlook</h2><p>Expected move from each series' best model</p></div><a class="small" href="#forecast">Forecast Lab</a></div>
-          <div class="list">${d.outlook.map((o) => `<div class="list-row"><div class="grow"><div class="t">${esc(o.name)}</div><div class="muted small">${peso(o.price)}/${o.unit} today</div></div>${chg(o.expected_14d)}<span class="pill ${o.expected_14d > 3 ? "bad" : o.expected_14d < -3 ? "good" : ""}">${o.expected_14d > 3 ? "Buy early" : o.expected_14d < -3 ? "Wait" : "Steady"}</span></div>`).join("")}</div></div>
+          <div class="outlook">${d.outlook.map((o) => { const v = o.expected_14d || 0, w = Math.min(50, (Math.abs(v) / omax) * 50);
+            return `<div class="outlook-row"><div class="outlook-name"><div class="t">${esc(o.name)}</div></div><div class="outlook-val">${chg(o.expected_14d)}</div><div class="outlook-meta muted small">${peso(o.price)} / ${esc(o.unit)} today</div><div class="outlook-move" role="img" aria-label="${esc(o.name)}: ${pctTxt(v)} expected in 14 days"><div class="move-track"><span class="move-fill ${dirCls(v)}" style="${v < 0 ? "right" : "left"}:50%;width:${w.toFixed(1)}%"></span></div></div><span class="pill${v > 3 ? "accent" : v < -3 ? "good" : ""}">${v > 3 ? "Buy early" : v < -3 ? "Wait" : "Steady"}</span></div>`; }).join("")}</div></div>
       </section>
       <section class="grid g2">
         ${["gainers", "losers"].map((key) => `<div class="card"><div class="card-head"><h2>${key === "gainers" ? "Biggest increases" : "Biggest decreases"} · 7 days</h2></div><div class="list">${d[key].map((g) => `<div class="list-row click" data-c="${g.id}" style="cursor:pointer"><div class="grow"><div class="t">${esc(g.name)}</div><div class="muted small">${esc(g.category)}</div></div>${spark(g.spark)}<div style="text-align:right;min-width:92px"><div class="num">${peso(g.price)}</div>${chg(g.chg_7d)}</div></div>`).join("")}</div></div>`).join("")}
       </section>
-      <section class="card"><div class="card-head"><div><h2>Where it's cheaper today</h2><p>Each market's price vs. the national average. Blue is cheaper, red is dearer.</p></div><div class="legend"><span><i style="background:var(--div-neg);height:10px"></i>−15% or less</span><span><i style="background:var(--div-mid);height:10px"></i>at average</span><span><i style="background:var(--div-pos);height:10px"></i>+15% or more</span></div></div>
+      <section class="card"><div class="card-head"><div><h2>Where it's cheaper today</h2><p>Each market's price vs. the national average. Green is cheaper, red is dearer.</p></div><div class="legend"><span><i style="background:var(--div-neg);height:10px"></i>−15% or less</span><span><i style="background:var(--div-mid);height:10px"></i>at average</span><span><i style="background:var(--div-pos);height:10px"></i>+15% or more</span></div></div>
         <div class="table-wrap"><table class="heat"><thead><tr><th></th>${d.heatmap.markets.map((m) => `<th title="${esc(S.meta.markets.find((x) => x.code === m)?.name)}">${m}</th>`).join("")}</tr></thead><tbody>
         ${d.heatmap.rows.map((r) => `<tr><td class="name">${esc(r.name)}</td>${r.cells.map((v) => `<td style="${heatStyle(v)}" title="${pctTxt(v)} vs national">${pctTxt(v, 0)}</td>`).join("")}</tr>`).join("")}</tbody></table></div></section>
       <section class="grid g3">
@@ -829,7 +833,7 @@
       $("#adm-svg").innerHTML = `
         <g class="seg-path" data-k="prelim" tabindex="0" role="button" aria-label="Preliminary phase"><rect x="130" y="8" width="140" height="44" rx="22" fill="${cur === "prelim" ? "var(--accent)" : "var(--surface-2)"}" stroke="var(--line)"/><text x="200" y="35" text-anchor="middle" font-size="13" font-weight="700" fill="${cur === "prelim" ? "var(--on-accent)" : "var(--fg)"}">Preliminary</text></g>
         <line x1="200" y1="52" x2="200" y2="${240 - 165}" stroke="var(--line)" stroke-width="2"/>
-        ${ring.map((k, i) => { const on = k === cur, [x, y] = lab(i); return `<g class="seg-path" data-k="${k}" tabindex="0" role="button" aria-label="${esc(P[k].title)}"><path d="${arc(i)}" fill="${on ? "var(--accent)" : "var(--side-bg)"}" stroke="var(--surface)" stroke-width="2"/><text x="${x}" y="${y - 3}" text-anchor="middle" font-size="17" font-weight="800" fill="${on ? "var(--on-accent)" : "#fff"}">${short[k][0]}</text><text x="${x}" y="${y + 13}" text-anchor="middle" font-size="9.5" fill="${on ? "var(--on-accent)" : "#b9d1c6"}">${short[k][1]}</text></g>`; }).join("")}
+        ${ring.map((k, i) => { const on = k === cur, [x, y] = lab(i); return `<g class="seg-path" data-k="${k}" tabindex="0" role="button" aria-label="${esc(P[k].title)}"><path d="${arc(i)}" fill="${on ? "var(--accent)" : "var(--hero-bg)"}" stroke="var(--surface)" stroke-width="2"/><text x="${x}" y="${y - 3}" text-anchor="middle" font-size="17" font-weight="800" fill="${on ? "var(--on-accent)" : "var(--hero-fg)"}">${short[k][0]}</text><text x="${x}" y="${y + 13}" text-anchor="middle" font-size="9.5" fill="${on ? "var(--on-accent)" : "var(--hero-muted)"}">${short[k][1]}</text></g>`; }).join("")}
         <g class="seg-path" data-k="RM" tabindex="0" role="button" aria-label="Requirements Management"><circle cx="200" cy="240" r="70" fill="${cur === "RM" ? "var(--accent)" : "var(--surface-2)"}" stroke="var(--line)"/><text x="200" y="236" text-anchor="middle" font-size="12" font-weight="700" fill="${cur === "RM" ? "var(--on-accent)" : "var(--fg)"}">Requirements</text><text x="200" y="252" text-anchor="middle" font-size="12" font-weight="700" fill="${cur === "RM" ? "var(--on-accent)" : "var(--fg)"}">Management</text></g>`;
       $$("#adm-svg .seg-path").forEach((g) => { const sel = () => { cur = g.dataset.k; lsSet("admPhase", cur); drawWheel(); drawPanel(); }; g.onclick = sel; g.onkeydown = (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), sel()); });
     };
@@ -902,6 +906,7 @@
   }
 
   // ------------------------------------------------------------------ start
+  if (window.Chart) { Chart.defaults.font.family = cssVar("--f-body"); Chart.defaults.color = cssVar("--muted"); }
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => S.user && route());
   (async () => {
     try { const r = await api("/api/session"); S.user = r.user; } catch { S.user = null; }
