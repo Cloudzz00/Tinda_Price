@@ -261,15 +261,16 @@
     app.innerHTML = `<div class="login">
       <section class="login-art">
         <div class="brand"><div class="brand-mark">T</div><div><div class="brand-name">TINDA-PRICE Bagsakan</div><div class="brand-sub">Wholesale price intelligence</div></div></div>
-        <div><h1>Know the bagsakan price before the 3 AM trip.</h1>
-          <p>Daily wholesale prices from six bagsakan markets, 30-day forecasts, hoarding alerts and margin control for sari-sari stores and carinderias.</p></div>
+        <div class="art-body"><h1>Know the bagsakan price before the 3 AM trip.</h1>
+          <p>Daily wholesale prices from six bagsakan markets, 30-day forecasts, hoarding alerts and margin control for sari-sari stores and carinderias.</p>
         <div class="chalk" aria-label="Sample price board">
           <div class="chalk-row hd"><span>Balintawak · today</span><span class="p">₱/kg</span><span class="c">7d</span></div>
           <div class="chalk-row"><span>Red Onion (Local)</span><span class="p">203.10</span><span class="c" style="color:#ff9b8c">▲ 21.4%</span></div>
           <div class="chalk-row"><span>Tomato</span><span class="p">76.40</span><span class="c" style="color:#ff9b8c">▲ 8.1%</span></div>
           <div class="chalk-row"><span>Cabbage (Scorpio)</span><span class="p">66.85</span><span class="c" style="color:#7fe08f">▼ 3.2%</span></div>
           <div class="chalk-row"><span>Rice (Well-Milled)</span><span class="p">46.10</span><span class="c" style="color:#a9c6b9">■ 0.2%</span></div>
-        </div>
+        </div></div>
+        <div class="art-foot">6 markets · 36 commodities · synthetic prototype data</div>
       </section>
       <section class="login-form">
         <form id="login-form" novalidate>
