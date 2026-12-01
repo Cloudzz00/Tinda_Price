@@ -1,0 +1,37 @@
+code,name,category,unit,base_price,season_profile,daily_volatility,typhoon_sensitivity,annual_drift,retail_markup
+CAB,Cabbage (Scorpio),Highland Vegetables,kg,58,highland,0.016,1.0,0.04,0.38
+CAR,Carrots,Highland Vegetables,kg,72,highland,0.015,0.9,0.04,0.36
+POT,Potato (Granola),Highland Vegetables,kg,78,highland,0.01,0.7,0.05,0.32
+BBN,Baguio Beans,Highland Vegetables,kg,92,highland,0.02,1.1,0.04,0.4
+SAY,Sayote (Chayote),Highland Vegetables,kg,34,highland,0.014,0.9,0.03,0.42
+BPP,Bell Pepper (Green),Highland Vegetables,kg,175,highland,0.022,1.1,0.05,0.38
+PBG,Pechay Baguio (Wombok),Highland Vegetables,kg,64,highland,0.018,1.0,0.04,0.4
+TOM,Tomato,Lowland Vegetables,kg,56,tomato,0.024,1.0,0.04,0.4
+EGP,Eggplant (Talong),Lowland Vegetables,kg,66,lowland,0.016,0.8,0.04,0.38
+AMP,Ampalaya (Bitter Gourd),Lowland Vegetables,kg,82,lowland,0.016,0.8,0.04,0.38
+SQH,Squash (Kalabasa),Lowland Vegetables,kg,36,lowland,0.01,0.6,0.03,0.4
+STW,String Beans (Sitaw),Lowland Vegetables,kg,72,lowland,0.018,0.9,0.04,0.38
+OKR,Okra,Lowland Vegetables,kg,60,lowland,0.017,0.7,0.04,0.4
+RON,Red Onion (Local),Spices,kg,138,onion,0.016,0.5,0.05,0.3
+WON,White Onion (Imported),Spices,kg,118,onion_import,0.01,0.2,0.03,0.3
+GNT,Garlic (Native),Spices,kg,225,garlic,0.009,0.3,0.04,0.28
+GIM,Garlic (Imported),Spices,kg,128,garlic_import,0.007,0.1,0.03,0.3
+GIN,Ginger (Luya),Spices,kg,150,lowland,0.014,0.6,0.04,0.33
+CHL,Chili (Siling Labuyo),Spices,kg,310,chili,0.03,1.3,0.06,0.35
+CLM,Calamansi,Fruits,kg,72,calamansi,0.015,0.6,0.04,0.38
+BLK,Banana (Lakatan),Fruits,kg,76,banana,0.008,0.5,0.04,0.32
+MNG,Mango (Carabao),Fruits,kg,135,mango,0.014,0.6,0.05,0.35
+PAP,Papaya,Fruits,kg,42,banana,0.01,0.6,0.03,0.4
+BGS,Bangus (Milkfish),Fish & Seafood,kg,172,fish,0.008,0.5,0.04,0.24
+TLP,Tilapia,Fish & Seafood,kg,122,fish,0.008,0.4,0.04,0.25
+GLG,Galunggong (Round Scad),Fish & Seafood,kg,205,galunggong,0.012,0.7,0.06,0.25
+SHR,Shrimp (Suahe),Fish & Seafood,kg,385,fish,0.012,0.6,0.05,0.25
+SQD,Squid (Pusit),Fish & Seafood,kg,305,fish,0.011,0.6,0.05,0.25
+PKS,Pork Kasim (Shoulder),Meat & Poultry,kg,298,meat,0.004,0.1,0.05,0.18
+PKL,Pork Liempo (Belly),Meat & Poultry,kg,342,meat,0.004,0.1,0.05,0.18
+CHK,Whole Chicken (Dressed),Meat & Poultry,kg,182,poultry,0.005,0.15,0.04,0.2
+BEF,Beef Brisket,Meat & Poultry,kg,405,meat,0.003,0.05,0.04,0.18
+RRG,Rice (Regular Milled),Rice & Grains,kg,42,rice,0.0025,0.3,0.0,0.1
+RWM,Rice (Well-Milled),Rice & Grains,kg,47,rice,0.0025,0.3,0.0,0.1
+RPR,Rice (Premium),Rice & Grains,kg,54,rice,0.002,0.25,0.01,0.1
+EGM,"Eggs (Medium, tray of 30)",Eggs,tray,214,eggs,0.004,0.15,0.04,0.12

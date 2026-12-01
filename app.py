@@ -1,472 +1,412 @@
-"""TINDA-PRICE web application.
+"""TINDA-PRICE Bagsakan - web application.
 
-A Flask front end over the same centralized-database, search-&-retrieval,
-variance-flagging, and forecasting modules used by the system
-architecture design. This is the "Rapid Retrieval Interface" / store
-terminal from the Technology Architecture phase, now reachable from any
-browser on the store's network instead of a terminal-only CLI.
+Flask JSON API + single-page front end (static/). Run:
 
-Access is role-based (see auth.py): an admin manages suppliers,
-products, user accounts and variance thresholds; a supplier can only
-update the supplier cost of their own products; a store owner sets
-retail price, records sales, and reads the dashboard/reports/forecasts.
+    pip install -r requirements.txt
+    python app.py            # http://localhost:5000
 
-A supplier can't add a product directly -- catalog control stays with
-the store -- but can submit a request (name, category, their cost) for
-a new item they carry. An admin reviews it, sets the retail price and
-threshold, and approves or rejects it; only approval creates the live
-product. See product_requests in database.py/repository.py and the
-/products/request, /products/requests* routes below.
-
-A supplier's view is also stripped of anything margin-derived --
-retail price, margin %, variance-flagging, forecasts, the analytics
-charts, and sales -- since those reveal the store's markup and profit
-on the supplier's own goods. See the `current_user.role != 'supplier'`
-checks throughout the templates.
+On first start it builds tinda_bagsakan.db from the synthetic dataset in
+data/ and trains the forecasting models (a few seconds).
 """
-from datetime import date, datetime, timedelta
+import csv
+import io
+import os
+from datetime import datetime, timedelta
 
-from flask import Flask, render_template, request, redirect, url_for, flash, session, g
+from flask import Flask, Response, g, jsonify, request, send_from_directory, session
 
-from database import DEFAULT_DB_PATH, init_db
-import repository
-import search as search_module
-import real_data as real_data_module
-import variance
-import forecasting
-import dashboard_metrics
-import auth
-import accounts
+from tinda import __version__, analytics, auth, datastore, db, models, seed, togaf
+from tinda.auth import require
+
+STATIC = os.path.join(os.path.dirname(os.path.abspath(__file__)), "static")
+
+CRISP_DM = [
+    dict(phase="Business Understanding",
+         text="Stores lose money buying at the wrong time or market and repricing too late. Objective: forecast "
+              "wholesale prices 30 days ahead and flag abnormal prices, measured by MAPE and detector recall."),
+    dict(phase="Data Understanding",
+         text="Daily low/high/average wholesale price, palengke retail price, arrival volume, typhoon signal, "
+              "holidays and market events for 36 commodities across 6 bagsakan markets (synthetic)."),
+    dict(phase="Data Preparation",
+         text="Prices pivoted into a (commodity x market x day) cube; log-transformed; GBM features built from "
+              "momentum, mean-reversion, volatility, typhoon exposure, calendar and last-year seasonal moves."),
+    dict(phase="Modeling",
+         text="Moving average and linear trend (v1 legacy), damped Holt-Winters with weekly seasonality "
+              "(grid-searched per series), one global gradient-boosting model, and an inverse-MAPE ensemble."),
+    dict(phase="Evaluation",
+         text="28-day holdout backtest on unseen data; MAE / MAPE / RMSE; skill vs. naive; 80% interval coverage; "
+              "detector recall/precision against planted anomalies."),
+    dict(phase="Deployment",
+         text="Models refit on all data, forecasts cached in SQLite, served via the API; admins retrain from the "
+              "Models page; drift and accuracy surface as TOGAF Phase H change requests."),
+]
 
 
-def _scope_products_for_user(products, user):
-    """A supplier only ever sees the products tied to their own supplier
-    record; admin and store_owner see everything."""
-    if user["role"] == "supplier":
-        return [p for p in products if p["supplier_id"] == user["supplier_id"]]
-    return products
+def create_app(db_path=None, train=True):
+    if db_path:
+        db.DEFAULT_DB_PATH = db_path
+    app = Flask(__name__, static_folder=STATIC, static_url_path="/static")
+    app.secret_key = os.environ.get("TINDA_SECRET", "tinda-bagsakan-dev-secret")
+    app.permanent_session_lifetime = timedelta(days=14)
 
-
-def _notifications_for_user(user):
-    """The flagged products this user can see, worst margin first --
-    backs the top bar's notification bell on every page."""
-    products = _scope_products_for_user(repository.list_products(), user)
-    results = [variance.evaluate_product(p) for p in products]
-    flagged = sorted([r for r in results if r.flagged], key=lambda r: r.variance_pct)
-    return flagged, flagged[:5]
-
-
-def create_app():
-    app = Flask(__name__)
-    app.secret_key = "tinda-price-dev-secret"  # fine for a local/offline student prototype
-    app.permanent_session_lifetime = timedelta(days=30)
-
-    with app.app_context():
-        init_db(DEFAULT_DB_PATH)
-        accounts.ensure_default_accounts(DEFAULT_DB_PATH)
+    seed.bootstrap()
+    if train:
+        models.get()
 
     @app.before_request
-    def _load_user():
-        auth.load_logged_in_user()
-        if g.user is None and request.endpoint not in ("login", "static"):
-            return redirect(url_for("login", next=request.path))
+    def _user():
+        auth.load_user()
 
-    @app.context_processor
-    def _inject_user():
-        context = {"current_user": g.get("user"), "role_labels": auth.ROLE_LABELS}
-        # Flagging is derived from margin (retail price vs. supplier cost),
-        # which is the store's business -- a supplier never sees it.
-        if g.get("user") and request.endpoint != "login" and g.user["role"] != "supplier":
-            all_flagged, top_flagged = _notifications_for_user(g.user)
-            context["notifications_count"] = len(all_flagged)
-            context["notifications_items"] = top_flagged
-        if g.get("user") and g.user["role"] == "admin":
-            context["pending_requests_count"] = len(repository.list_product_requests(status="pending"))
-        return context
+    # ------------------------------------------------------------------ pages & session
+    @app.get("/")
+    def index():
+        return send_from_directory(STATIC, "index.html")
 
-    # ---- Auth ---------------------------------------------------------
+    @app.get("/api/health")
+    def api_health():
+        return jsonify(status="ok", version=__version__)
 
-    @app.route("/login", methods=["GET", "POST"])
-    def login():
-        if request.method == "POST":
-            username = request.form.get("username", "").strip()
-            password = request.form.get("password", "")
-            user = auth.get_user_by_username(username)
-            if user is None or not auth.verify_password(user, password):
-                flash("Invalid username or password.", "error")
-            else:
-                session.clear()
-                session.permanent = bool(request.form.get("remember"))
-                session["user_id"] = user["id"]
-                flash(f"Welcome, {user['display_name'] or user['username']}!", "success")
-                return redirect(request.form.get("next") or url_for("dashboard"))
-        return render_template("login.html", next=request.args.get("next", ""))
-
-    @app.route("/logout", methods=["POST"])
-    def logout():
+    @app.post("/api/login")
+    def api_login():
+        data = request.get_json(force=True)
+        user = auth.verify(data.get("username", "").strip(), data.get("password", ""))
+        if not user:
+            return jsonify(error="Invalid username or password"), 401
         session.clear()
-        flash("Logged out.", "success")
-        return redirect(url_for("login"))
+        session.permanent = True
+        session["user_id"] = user["id"]
+        auth.audit("auth.login", f"{user['username']} logged in", user_id=user["id"])
+        return jsonify(user=auth.public_user(user))
 
-    # ---- Dashboard ------------------------------------------------------
+    @app.post("/api/logout")
+    def api_logout():
+        session.clear()
+        return jsonify(ok=True)
 
-    @app.route("/")
-    @auth.login_required
-    def dashboard():
-        all_products = _scope_products_for_user(repository.list_products(), g.user)
-        categories = sorted({p["category"] for p in all_products if p["category"]})
-        suppliers = repository.list_suppliers()
+    @app.get("/api/session")
+    def api_session():
+        return jsonify(user=auth.public_user(g.user))
 
-        category_filter = request.args.get("category", "").strip()
-        supplier_filter = request.args.get("supplier_id", "").strip()
-        products = all_products
-        if category_filter:
-            products = [p for p in products if p["category"] == category_filter]
-        if supplier_filter and g.user["role"] != "supplier":
-            products = [p for p in products if str(p["supplier_id"]) == supplier_filter]
+    # ------------------------------------------------------------------ read APIs
+    @app.get("/api/meta")
+    @require()
+    def api_meta():
+        return jsonify(analytics.meta())
 
-        results = [variance.evaluate_product(p) for p in products]
-        flagged = [r for r in results if r.flagged]
-        avg_margin = round(sum(r.variance_pct for r in results) / len(results), 1) if results else 0.0
-        needs_review = sorted(flagged, key=lambda r: r.variance_pct)[:5]
-        risk_summary, risk_total = dashboard_metrics.risk_tier_summary(results)
+    @app.get("/api/dashboard")
+    @require("admin", "store_owner")
+    def api_dashboard():
+        return jsonify(analytics.dashboard())
 
-        today = date.today()
+    @app.get("/api/board")
+    @require()
+    def api_board():
+        return jsonify(analytics.board())
+
+    @app.get("/api/commodity/<int:cid>")
+    @require()
+    def api_commodity(cid):
+        return jsonify(analytics.commodity(cid))
+
+    @app.get("/api/forecast/<int:cid>/<int:mid>")
+    @require("admin", "store_owner")
+    def api_forecast(cid, mid):
+        return jsonify(analytics.forecast(cid, mid))
+
+    @app.get("/api/models")
+    @require("admin", "store_owner")
+    def api_models():
+        p = models.get()
+        return jsonify({k: v for k, v in p.items() if k != "series"} | dict(crisp_dm=CRISP_DM,
+                                                                           labels=models.MODEL_LABELS))
+
+    @app.post("/api/models/retrain")
+    @require("admin")
+    def api_retrain():
+        datastore.invalidate()
+        p = models.train(progress=lambda *a: None)
+        auth.audit("model.retrain", f"Retrained {p['n_series']} series in {p['train_seconds']}s")
+        return jsonify({k: v for k, v in p.items() if k != "series"})
+
+    @app.get("/api/anomalies")
+    @require("admin", "store_owner")
+    def api_anomalies():
+        return jsonify(analytics.anomalies(days=int(request.args.get("days", 120))))
+
+    @app.get("/api/anomalies/evaluation")
+    @require("admin", "store_owner")
+    def api_anomaly_eval():
+        return jsonify(analytics.detector_evaluation())
+
+    @app.get("/api/sourcing")
+    @require("admin", "store_owner")
+    def api_sourcing():
+        return jsonify(analytics.sourcing_inputs())
+
+    @app.get("/api/togaf")
+    @require()
+    def api_togaf():
+        return jsonify(togaf.repository(app))
+
+    @app.get("/api/notifications")
+    @require()
+    def api_notifications():
+        return jsonify(_notifications(g.user))
+
+    # ------------------------------------------------------------------ margins (store)
+    @app.get("/api/margins")
+    @require("admin", "store_owner")
+    def api_margins():
+        return jsonify(analytics.margins())
+
+    @app.put("/api/margins/<int:item_id>")
+    @require("admin", "store_owner")
+    def api_margin_update(item_id):
+        data = request.get_json(force=True)
+        item = db.one("SELECT si.*, c.name FROM store_items si JOIN commodities c ON c.id = si.commodity_id "
+                      "WHERE si.id = ?", (item_id,))
+        if not item:
+            return jsonify(error="Not found"), 404
         try:
-            cal_year = int(request.args.get("year", today.year))
-            cal_month = int(request.args.get("month", today.month))
-        except ValueError:
-            cal_year, cal_month = today.year, today.month
+            price = float(data.get("selling_price", item["selling_price"]))
+            min_m = float(data.get("min_margin_pct", item["min_margin_pct"]))
+            target = float(data.get("target_margin_pct", item["target_margin_pct"]))
+        except (TypeError, ValueError):
+            return jsonify(error="Prices and margins must be numbers"), 400
+        if price <= 0 or min_m < 0 or target < 0:
+            return jsonify(error="Values must be positive"), 400
+        db.execute("UPDATE store_items SET selling_price=?, min_margin_pct=?, target_margin_pct=?, updated_at=?, "
+                   "updated_by=? WHERE id=?", (price, min_m, target, datetime.now().date().isoformat(),
+                                               g.user["id"], item_id))
+        auth.audit("price.update", f"{item['name']}: selling price {item['selling_price']:g} -> {price:g}")
+        return jsonify(analytics.margins())
+
+    # ------------------------------------------------------------------ watchlist
+    @app.get("/api/watchlist")
+    @require()
+    def api_watchlist():
+        return jsonify(items=analytics.watchlist(g.user["id"]))
+
+    @app.post("/api/watchlist")
+    @require()
+    def api_watch_add():
+        d = request.get_json(force=True)
         try:
-            selected_date = date.fromisoformat(request.args.get("date", today.isoformat())).isoformat()
-        except ValueError:
-            selected_date = today.isoformat()
-        selected_date_label = datetime.strptime(selected_date, "%Y-%m-%d").strftime("%b %d, %Y")
+            cid, mid, target = int(d["commodity_id"]), int(d["market_id"]), float(d["target_price"])
+        except (KeyError, TypeError, ValueError):
+            return jsonify(error="commodity_id, market_id and target_price are required"), 400
+        direction = d.get("direction", "below")
+        if direction not in ("below", "above"):
+            return jsonify(error="direction must be 'below' or 'above'"), 400
+        db.execute("INSERT OR REPLACE INTO watchlist (user_id, commodity_id, market_id, target_price, direction, "
+                   "created_at) VALUES (?,?,?,?,?,?)",
+                   (g.user["id"], cid, mid, target, direction, datetime.now().isoformat(timespec="seconds")))
+        auth.audit("watchlist.add", f"commodity {cid} @ market {mid} {direction} {target:g}")
+        return jsonify(items=analytics.watchlist(g.user["id"]))
 
-        hour = datetime.now().hour
-        greeting = "Good morning" if hour < 12 else "Good afternoon" if hour < 18 else "Good evening"
+    @app.delete("/api/watchlist/<int:wid>")
+    @require()
+    def api_watch_delete(wid):
+        db.execute("DELETE FROM watchlist WHERE id = ? AND user_id = ?", (wid, g.user["id"]))
+        return jsonify(items=analytics.watchlist(g.user["id"]))
 
-        history_rows = repository.list_all_price_history()
+    # ------------------------------------------------------------------ vendor price reports
+    @app.get("/api/reports")
+    @require("admin", "supplier")
+    def api_reports():
+        sql = ("SELECT r.*, c.name AS commodity, c.unit, m.code AS market, m.name AS market_name, "
+               "u.display_name AS reporter, rv.display_name AS reviewer FROM price_reports r "
+               "JOIN commodities c ON c.id = r.commodity_id JOIN markets m ON m.id = r.market_id "
+               "LEFT JOIN users u ON u.id = r.reported_by LEFT JOIN users rv ON rv.id = r.reviewed_by ")
         if g.user["role"] == "supplier":
-            history_rows = [r for r in history_rows if r["product_supplier_id"] == g.user["supplier_id"]]
-        updates_by_date = dashboard_metrics.group_updates_by_date(history_rows)
-        calendar_weeks = dashboard_metrics.build_calendar_weeks(cal_year, cal_month, updates_by_date)
-        prev_year, prev_month = dashboard_metrics.shift_month(cal_year, cal_month, -1)
-        next_year, next_month = dashboard_metrics.shift_month(cal_year, cal_month, 1)
+            return jsonify(items=db.rows(sql + "WHERE r.reported_by = ? ORDER BY r.id DESC", (g.user["id"],)))
+        return jsonify(items=db.rows(sql + "ORDER BY r.status = 'pending' DESC, r.id DESC"))
 
-        return render_template(
-            "dashboard.html",
-            products=products,
-            all_products=all_products,
-            total_products=len(products),
-            flagged_count=len(flagged),
-            healthy_count=len(products) - len(flagged),
-            avg_margin=avg_margin,
-            suppliers=suppliers,
-            categories=categories,
-            category_filter=category_filter,
-            supplier_filter=supplier_filter,
-            needs_review=needs_review,
-            risk_summary=risk_summary,
-            risk_total=risk_total,
-            donut_gradient=dashboard_metrics.donut_gradient(risk_summary),
-            bars=dashboard_metrics.bar_chart_data(results),
-            calendar_weeks=calendar_weeks,
-            month_label=dashboard_metrics.month_label(cal_year, cal_month),
-            cal_year=cal_year,
-            cal_month=cal_month,
-            prev_year=prev_year,
-            prev_month=prev_month,
-            next_year=next_year,
-            next_month=next_month,
-            selected_date=selected_date,
-            selected_date_label=selected_date_label,
-            selected_entries=updates_by_date.get(selected_date, []),
-            today=today.isoformat(),
-            greeting=greeting,
-            today_label=today.strftime("%B %d, %Y"),
-        )
-
-    @app.route("/search")
-    @auth.login_required
-    def search():
-        query = request.args.get("q", "").strip()
-        results = search_module.search(query) if query else []
-        results = _scope_products_for_user(results, g.user)
-        return render_template("search_results.html", query=query, results=results)
-
-    # ---- Suppliers & products (admin manages the catalog) ---------------
-
-    @app.route("/suppliers/new", methods=["GET", "POST"])
-    @auth.roles_required("admin")
-    def new_supplier():
-        if request.method == "POST":
-            name = request.form["name"].strip()
-            contact = request.form.get("contact", "").strip()
-            if not name:
-                flash("Supplier name is required.", "error")
-            else:
-                repository.add_supplier(name, contact)
-                flash(f"Supplier '{name}' added.", "success")
-                return redirect(url_for("dashboard"))
-        return render_template("new_supplier.html")
-
-    @app.route("/products/new", methods=["GET", "POST"])
-    @auth.roles_required("admin")
-    def new_product():
-        suppliers = repository.list_suppliers()
-        if request.method == "POST":
-            if not suppliers:
-                flash("Add a supplier before adding a product.", "error")
-                return redirect(url_for("new_supplier"))
-            try:
-                product_id = repository.add_product(
-                    barcode=request.form.get("barcode", "").strip() or None,
-                    name=request.form["name"].strip(),
-                    category=request.form.get("category", "").strip(),
-                    supplier_id=int(request.form["supplier_id"]),
-                    supplier_cost=float(request.form["supplier_cost"]),
-                    retail_price=float(request.form["retail_price"]),
-                    variance_threshold_pct=float(request.form.get("variance_threshold_pct") or 15.0),
-                    created_by=g.user["id"],
-                )
-            except (KeyError, ValueError) as exc:
-                flash(f"Could not add product: {exc}", "error")
-                return render_template("new_product.html", suppliers=suppliers)
-            flash("Product added.", "success")
-            return redirect(url_for("product_detail", product_id=product_id))
-        return render_template("new_product.html", suppliers=suppliers)
-
-    # ---- Product requests: supplier proposes, admin approves -------------
-
-    @app.route("/products/request", methods=["GET", "POST"])
-    @auth.roles_required("supplier")
-    def request_product():
-        if request.method == "POST":
-            try:
-                repository.create_product_request(
-                    name=request.form["name"].strip(),
-                    category=request.form.get("category", "").strip(),
-                    barcode=request.form.get("barcode", "").strip() or None,
-                    supplier_id=g.user["supplier_id"],
-                    supplier_cost=float(request.form["supplier_cost"]),
-                    requested_by=g.user["id"],
-                )
-            except (KeyError, ValueError) as exc:
-                flash(f"Could not submit request: {exc}", "error")
-                return render_template("request_product.html")
-            flash("Request submitted. An admin will review it before it goes live.", "success")
-            return redirect(url_for("product_requests"))
-        return render_template("request_product.html")
-
-    @app.route("/products/requests")
-    @auth.roles_required("admin", "supplier")
-    def product_requests():
-        if g.user["role"] == "supplier":
-            requests_ = repository.list_product_requests(supplier_id=g.user["supplier_id"])
-        else:
-            requests_ = repository.list_product_requests()
-        return render_template("product_requests.html", requests=requests_)
-
-    @app.route("/products/requests/<int:request_id>/approve", methods=["POST"])
-    @auth.roles_required("admin")
-    def approve_product_request(request_id):
+    @app.get("/api/reports/validate")
+    @require("supplier", "admin")
+    def api_report_validate():
+        mid = g.user["market_id"] or int(request.args.get("market_id", 0))
         try:
-            retail_price = float(request.form["retail_price"])
-            threshold = float(request.form.get("variance_threshold_pct") or 15.0)
-            product_id = repository.approve_product_request(
-                request_id, retail_price, threshold, reviewed_by=g.user["id"]
-            )
-        except (KeyError, ValueError) as exc:
-            flash(f"Could not approve request: {exc}", "error")
-            return redirect(url_for("product_requests"))
-        flash("Request approved -- product is now live.", "success")
-        return redirect(url_for("product_detail", product_id=product_id))
-
-    @app.route("/products/requests/<int:request_id>/reject", methods=["POST"])
-    @auth.roles_required("admin")
-    def reject_product_request(request_id):
-        reason = request.form.get("reason", "").strip()
-        try:
-            repository.reject_product_request(request_id, reviewed_by=g.user["id"], reason=reason)
-        except ValueError as exc:
-            flash(f"Could not reject request: {exc}", "error")
-        else:
-            flash("Request rejected.", "success")
-        return redirect(url_for("product_requests"))
-
-    @app.route("/products/<int:product_id>")
-    @auth.login_required
-    def product_detail(product_id):
-        product = repository.get_product(product_id)
-        if product is None:
-            flash("Product not found.", "error")
-            return redirect(url_for("dashboard"))
-        if g.user["role"] == "supplier" and product["supplier_id"] != g.user["supplier_id"]:
-            flash("You don't have access to that product.", "error")
-            return redirect(url_for("dashboard"))
-        history = repository.get_price_history(product_id)
-        transactions = repository.list_transactions(product_id)
-        variance_result = variance.evaluate_product(product)
-        forecast_result = (
-            forecasting.forecast_for_product(history) if len(history) >= 2 else None
-        )
-        return render_template(
-            "product_detail.html",
-            product=product,
-            history=history,
-            transactions=transactions,
-            variance_result=variance_result,
-            forecast_result=forecast_result,
-        )
-
-    @app.route("/products/<int:product_id>/update-price", methods=["POST"])
-    @auth.login_required
-    def update_price(product_id):
-        product = repository.get_product(product_id)
-        if product is None:
-            flash("Product not found.", "error")
-            return redirect(url_for("dashboard"))
-
-        role = g.user["role"]
-        if role == "supplier" and product["supplier_id"] != g.user["supplier_id"]:
-            flash("You can only update your own products.", "error")
-            return redirect(url_for("product_detail", product_id=product_id))
-        if role not in ("admin", "supplier", "store_owner"):
-            flash("You don't have permission to do that.", "error")
-            return redirect(url_for("product_detail", product_id=product_id))
-
-        cost_raw = request.form.get("supplier_cost", "").strip()
-        price_raw = request.form.get("retail_price", "").strip()
-        cost = float(cost_raw) if cost_raw else None
-        price = float(price_raw) if price_raw else None
-
-        # Enforce the role split server-side even if the form is tampered with:
-        # suppliers set cost only, store owners set retail price only.
-        if role == "supplier":
-            price = None
-        elif role == "store_owner":
-            cost = None
-
-        if cost is None and price is None:
-            flash("Enter a new value to update.", "error")
-        else:
-            repository.update_prices(product_id, supplier_cost=cost, retail_price=price,
-                                      updated_by=g.user["id"])
-            flash("Price updated and logged to history.", "success")
-        return redirect(url_for("product_detail", product_id=product_id))
-
-    @app.route("/products/<int:product_id>/update-threshold", methods=["POST"])
-    @auth.roles_required("admin")
-    def update_threshold(product_id):
-        try:
-            threshold = float(request.form["variance_threshold_pct"])
+            return jsonify(analytics.validate_report(int(request.args["commodity_id"]), mid,
+                                                     float(request.args["price_avg"])))
         except (KeyError, ValueError):
-            flash("Enter a valid threshold percentage.", "error")
-            return redirect(url_for("product_detail", product_id=product_id))
-        repository.update_threshold(product_id, threshold)
-        flash("Variance threshold updated.", "success")
-        return redirect(url_for("product_detail", product_id=product_id))
+            return jsonify(error="commodity_id and price_avg are required"), 400
 
-    @app.route("/products/<int:product_id>/sell", methods=["POST"])
-    @auth.roles_required("admin", "store_owner")
-    def record_sale(product_id):
+    @app.post("/api/reports")
+    @require("supplier")
+    def api_report_create():
+        d = request.get_json(force=True)
+        if not g.user["market_id"]:
+            return jsonify(error="Your account isn't linked to a market stall."), 400
         try:
-            quantity = int(request.form["quantity"])
-            sale_price = float(request.form["sale_price"])
-        except (KeyError, ValueError):
-            flash("Enter a valid quantity and sale price.", "error")
-            return redirect(url_for("product_detail", product_id=product_id))
-        repository.add_transaction(product_id, quantity, sale_price, recorded_by=g.user["id"])
-        flash("Sale recorded.", "success")
-        return redirect(url_for("product_detail", product_id=product_id))
+            cid = int(d["commodity_id"])
+            lo, hi, avg = float(d["price_low"]), float(d["price_high"]), float(d["price_avg"])
+        except (KeyError, TypeError, ValueError):
+            return jsonify(error="commodity_id, price_low, price_high and price_avg are required numbers"), 400
+        if not (0 < lo <= avg <= hi):
+            return jsonify(error="Prices must satisfy 0 < low <= average <= high"), 400
+        v = analytics.validate_report(cid, g.user["market_id"], avg)
+        rid = db.execute(
+            "INSERT INTO price_reports (market_id, commodity_id, date, price_low, price_high, price_avg, reported_by, "
+            "reported_at, expected_price, z_score, verdict) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            (g.user["market_id"], cid, v["date"], lo, hi, avg, g.user["id"],
+             datetime.now().isoformat(timespec="seconds"), v["expected"], v["z"], v["verdict"]))
+        auth.audit("report.submit", f"report #{rid}: commodity {cid} avg {avg:g} ({v['verdict']})")
+        return jsonify(id=rid, validation=v), 201
 
-    @app.route("/variance")
-    @auth.roles_required("admin", "store_owner")
-    def variance_report():
-        products = _scope_products_for_user(repository.list_products(), g.user)
-        results = [variance.evaluate_product(p) for p in products]
-        results.sort(key=lambda r: r.flagged, reverse=True)
-        return render_template("variance_report.html", results=results)
+    @app.post("/api/reports/<int:rid>/review")
+    @require("admin")
+    def api_report_review(rid):
+        d = request.get_json(force=True)
+        decision = d.get("decision")
+        if decision not in ("approved", "rejected"):
+            return jsonify(error="decision must be 'approved' or 'rejected'"), 400
+        r = db.one("SELECT * FROM price_reports WHERE id = ?", (rid,))
+        if not r or r["status"] != "pending":
+            return jsonify(error="Report not found or already reviewed"), 404
+        db.execute("UPDATE price_reports SET status=?, reviewed_by=?, reviewed_at=?, note=? WHERE id=?",
+                   (decision, g.user["id"], datetime.now().isoformat(timespec="seconds"), d.get("note", ""), rid))
+        if decision == "approved":
+            db.execute(
+                "INSERT OR REPLACE INTO prices (market_id, commodity_id, date, price_low, price_high, price_avg, "
+                "source) VALUES (?,?,?,?,?,?, 'vendor')",
+                (r["market_id"], r["commodity_id"], r["date"], r["price_low"], r["price_high"], r["price_avg"]))
+            datastore.invalidate()
+        auth.audit(f"report.{decision}", f"report #{rid} ({r['verdict']}) {decision}")
+        return jsonify(ok=True)
 
-    @app.route("/seed-real-data", methods=["POST"])
-    @auth.roles_required("admin")
-    def load_real_data():
-        real_data_module.load()
-        accounts.ensure_default_accounts()
-        flash("Real Philippine market data loaded (World Bank RTFP, Metro Manila).", "success")
-        return redirect(url_for("dashboard"))
+    # ------------------------------------------------------------------ users / profile / audit / export
+    @app.get("/api/users")
+    @require("admin")
+    def api_users():
+        return jsonify(items=db.rows(
+            "SELECT u.id, u.username, u.display_name, u.role, m.code AS market FROM users u "
+            "LEFT JOIN markets m ON m.id = u.market_id ORDER BY u.role, u.username"))
 
-    # ---- User management (admin only) ------------------------------------
+    @app.post("/api/users")
+    @require("admin")
+    def api_user_create():
+        d = request.get_json(force=True)
+        username, pw, role = d.get("username", "").strip(), d.get("password", ""), d.get("role")
+        if not username or len(pw) < 6 or role not in auth.ROLES:
+            return jsonify(error="Username, a 6+ character password and a valid role are required"), 400
+        if auth.get_user(username=username):
+            return jsonify(error="Username already taken"), 400
+        if role == "supplier" and not d.get("market_id"):
+            return jsonify(error="A vendor account needs a market"), 400
+        auth.create_user(username, pw, role, d.get("display_name", ""),
+                         int(d["market_id"]) if role == "supplier" else None)
+        auth.audit("user.create", f"{username} ({role})")
+        return api_users()
 
-    @app.route("/users")
-    @auth.roles_required("admin")
-    def list_users():
-        return render_template(
-            "users.html",
-            users=auth.list_users(),
-            suppliers=repository.list_suppliers(),
-            roles=auth.ROLES,
-        )
+    @app.put("/api/profile")
+    @require()
+    def api_profile():
+        d = request.get_json(force=True)
+        if d.get("display_name"):
+            db.execute("UPDATE users SET display_name = ? WHERE id = ?", (d["display_name"].strip(), g.user["id"]))
+        if d.get("new_password"):
+            if not auth.verify(g.user["username"], d.get("current_password", "")):
+                return jsonify(error="Current password is incorrect"), 400
+            if len(d["new_password"]) < 6:
+                return jsonify(error="New password must be at least 6 characters"), 400
+            from werkzeug.security import generate_password_hash
+            db.execute("UPDATE users SET password_hash = ? WHERE id = ?",
+                       (generate_password_hash(d["new_password"]), g.user["id"]))
+        auth.audit("profile.update", "profile updated")
+        return jsonify(user=auth.public_user(auth.get_user(user_id=g.user["id"])))
 
-    # ---- Profile (every role) --------------------------------------------
+    @app.get("/api/audit")
+    @require("admin")
+    def api_audit():
+        return jsonify(items=db.rows(
+            "SELECT a.*, u.display_name AS user FROM audit_log a LEFT JOIN users u ON u.id = a.user_id "
+            "ORDER BY a.id DESC LIMIT 300"))
 
-    @app.route("/profile", methods=["GET", "POST"])
-    @auth.login_required
-    def profile():
-        if request.method == "POST":
-            action = request.form.get("action")
-            if action == "update_profile":
-                display_name = request.form.get("display_name", "").strip()
-                if not display_name:
-                    flash("Display name can't be empty.", "error")
-                else:
-                    auth.update_display_name(g.user["id"], display_name)
-                    flash("Profile updated.", "success")
-                return redirect(url_for("profile"))
+    @app.get("/api/export.csv")
+    @require()
+    def api_export_csv():
+        where, params = ["1=1"], []
+        for arg, col in (("commodity_id", "p.commodity_id"), ("market_id", "p.market_id")):
+            if request.args.get(arg):
+                where.append(f"{col} = ?")
+                params.append(int(request.args[arg]))
+        if request.args.get("start"):
+            where.append("p.date >= ?")
+            params.append(request.args["start"])
+        if request.args.get("end"):
+            where.append("p.date <= ?")
+            params.append(request.args["end"])
+        rows = db.rows(
+            "SELECT p.date, m.code AS market, c.code AS commodity, c.name, c.unit, p.price_low, p.price_high, "
+            "p.price_avg, p.retail_price, p.volume_kg, p.typhoon_signal, p.event, p.source FROM prices p "
+            "JOIN markets m ON m.id = p.market_id JOIN commodities c ON c.id = p.commodity_id "
+            f"WHERE {' AND '.join(where)} ORDER BY p.date, m.code, c.code", params)
+        buf = io.StringIO()
+        w = csv.writer(buf)
+        w.writerow(rows[0].keys() if rows else ["date"])
+        for r in rows:
+            w.writerow(r.values())
+        return Response(buf.getvalue(), mimetype="text/csv",
+                        headers={"Content-Disposition": "attachment; filename=bagsakan_prices.csv"})
 
-            if action == "change_password":
-                current_password = request.form.get("current_password", "")
-                new_password = request.form.get("new_password", "")
-                confirm_password = request.form.get("confirm_password", "")
-                has_letter = any(c.isalpha() for c in new_password)
-                has_digit = any(c.isdigit() for c in new_password)
-                if not auth.verify_password(g.user, current_password):
-                    flash("Current password is incorrect.", "error")
-                elif len(new_password) < 8 or not has_letter or not has_digit:
-                    flash("New password must be at least 8 characters with a letter and a number.", "error")
-                elif new_password != confirm_password:
-                    flash("New password and confirmation don't match.", "error")
-                else:
-                    auth.update_password(g.user["id"], new_password)
-                    flash("Password changed.", "success")
-                return redirect(url_for("profile"))
-        return render_template("profile.html")
-
-    @app.route("/users/new", methods=["POST"])
-    @auth.roles_required("admin")
-    def create_user():
-        username = request.form.get("username", "").strip()
-        password = request.form.get("password", "").strip()
-        role = request.form.get("role", "").strip()
-        display_name = request.form.get("display_name", "").strip()
-        supplier_id_raw = request.form.get("supplier_id", "").strip()
-        supplier_id = int(supplier_id_raw) if supplier_id_raw else None
-
-        if not username or not password or role not in auth.ROLES:
-            flash("Fill in username, password, and a valid role.", "error")
-        elif auth.get_user_by_username(username) is not None:
-            flash(f"Username '{username}' is already taken.", "error")
-        else:
-            auth.create_user(username, password, role, display_name,
-                              supplier_id=supplier_id if role == "supplier" else None)
-            flash(f"User '{username}' created.", "success")
-        return redirect(url_for("list_users"))
+    @app.get("/api/dataset")
+    @require()
+    def api_dataset():
+        st = datastore.get()
+        return jsonify(
+            rows=db.one("SELECT COUNT(*) AS n FROM prices")["n"], start=st.dates[0], end=st.as_of,
+            markets=len(st.markets), commodities=len(st.commodities),
+            events=db.rows("SELECT * FROM events ORDER BY start_date"),
+            columns=[dict(name=n, desc=d) for n, d in DATASET_COLUMNS],
+            sample=db.rows(
+                "SELECT p.date, m.code AS market, c.name AS commodity, p.price_low, p.price_high, p.price_avg, "
+                "p.retail_price, p.volume_kg, p.typhoon_signal, p.event FROM prices p "
+                "JOIN markets m ON m.id = p.market_id JOIN commodities c ON c.id = p.commodity_id "
+                "WHERE p.date = ? ORDER BY c.id, m.id LIMIT 60", (st.as_of,)))
 
     return app
 
 
-app = create_app()
+DATASET_COLUMNS = [
+    ("date", "Trading day (YYYY-MM-DD)"), ("market_code", "Bagsakan market (BLT, DIV, PMM, CMW, LTP, URD)"),
+    ("commodity_code", "Commodity code"), ("category", "Commodity group"), ("unit", "Pricing unit (kg / tray)"),
+    ("price_low", "Lowest quoted wholesale price (PHP)"), ("price_high", "Highest quoted wholesale price (PHP)"),
+    ("price_avg", "Prevailing wholesale price (PHP)"),
+    ("retail_price", "Estimated palengke retail price - follows wholesale with a lag"),
+    ("volume_kg", "Supply arrivals that day (kg)"), ("typhoon_signal", "PAGASA wind signal at the market's region (0-5)"),
+    ("typhoon_name", "Typhoon name when a signal is up"), ("is_holiday", "1 on a non-working holiday"),
+    ("event", "Market events affecting this commodity (ASF, onion shortage, fuel hike, Holy Week...)"),
+]
+
+
+def _notifications(user):
+    items = []
+    if user["role"] in ("admin", "store_owner"):
+        an = analytics.anomalies(days=3)
+        for a in an["items"][:6]:
+            items.append(dict(kind="alert", severity=a["severity"], date=a["date"],
+                              title=f"{a['commodity']} @ {a['market']} {a['change_pct']:+.1f}%",
+                              detail=a["cause"], link="#alerts"))
+        m = analytics.margins()
+        for it in m["items"]:
+            if it["flagged"]:
+                items.append(dict(kind="margin", severity="high" if it["tier"] == "critical" else "medium",
+                                  title=f"{it['name']}: margin {it['margin_pct']:.1f}%",
+                                  detail=f"Below your {it['min_margin_pct']:g}% floor - suggested price "
+                                         f"PHP {it['suggested_price']:g}", link="#margins"))
+    for w in analytics.watchlist(user["id"]):
+        if w["triggered"]:
+            items.append(dict(kind="watch", severity="medium", title=f"{w['commodity']} @ {w['market']} hit target",
+                              detail=f"Now PHP {w['price']:g} ({w['direction']} {w['target_price']:g})",
+                              link="#watchlist"))
+    if user["role"] == "admin":
+        n = db.one("SELECT COUNT(*) AS n FROM price_reports WHERE status = 'pending'")["n"]
+        if n:
+            items.append(dict(kind="report", severity="medium", title=f"{n} vendor report(s) to review",
+                              detail="Model-validated, awaiting approval", link="#reports"))
+    return dict(count=len(items), items=items)
+
 
 if __name__ == "__main__":
-    app.run(debug=True, host="0.0.0.0", port=5000)
+    create_app().run(host="0.0.0.0", port=int(os.environ.get("PORT", 5000)), debug=False)
