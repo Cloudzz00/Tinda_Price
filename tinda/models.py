@@ -354,6 +354,11 @@ def get(db_path=None, train_if_missing=True):
     row = db.one("SELECT payload FROM model_cache WHERE key = ?", (CACHE_KEY,), db_path=db_path)
     if row:
         payload = json.loads(row["payload"])
+        # a market or commodity that joined the analytics universe after training has no forecast yet
+        st = datastore.get(db_path)
+        need = {f"{c['id']}-{m['id']}" for c in st.commodities for m in st.markets}
+        if train_if_missing and not need <= payload["series"].keys():
+            payload = train(db_path)
     elif train_if_missing:
         payload = train(db_path)
     else:
@@ -364,3 +369,38 @@ def get(db_path=None, train_if_missing=True):
 
 def series_forecast(commodity_id, market_id, db_path=None):
     return get(db_path)["series"].get(f"{commodity_id}-{market_id}")
+
+
+def series_table(payload=None, db_path=None):
+    """One row per commodity x market for the Models page: best model and its holdout accuracy."""
+    p = payload or get(db_path)
+    st = datastore.get(db_path)
+    rows = []
+    for c in st.commodities:
+        for m in st.markets:
+            s = p["series"].get(f"{c['id']}-{m['id']}")
+            if not s:
+                continue
+            b = s["models"][s["best"]]
+            rows.append(dict(commodity_id=c["id"], commodity=c["name"], category=c["category"], market_id=m["id"],
+                             market=m["code"], model=s["best"], label=MODEL_LABELS[s["best"]],
+                             mae=round(float(b["mae"]), 2), rmse=round(float(b["rmse"]), 2),
+                             mape=round(float(b["mape"]), 2), coverage=round(float(b["coverage"]), 1),
+                             trained_at=p["trained_at"], as_of=p["as_of"],
+                             status="current" if p["as_of"] == st.as_of else "stale"))
+    return rows
+
+
+def training_history(db_path=None):
+    """Training runs: the model in use, then every retraining recorded in the audit trail."""
+    p = get(db_path)
+    runs = [dict(at=p["trained_at"], by="system", seconds=p["train_seconds"], data_as_of=p["as_of"],
+                 series=p["n_series"], best=min((l for l in p["leaderboard"] if l["model"] != "NAIVE"),
+                                                key=lambda l: l["mape"])["label"], current=True)]
+    for r in db.rows("SELECT a.at, a.detail, u.display_name AS by FROM audit_log a "
+                     "LEFT JOIN users u ON u.id = a.user_id WHERE a.action = 'model.retrain' ORDER BY a.id DESC",
+                     db_path=db_path):
+        runs.append(dict(at=r["at"], by=r["by"] or "system", seconds=None, data_as_of=None, series=None,
+                         best=None, current=False, detail=r["detail"]))
+    return runs
+

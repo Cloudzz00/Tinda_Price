@@ -4,8 +4,13 @@
 (() => {
   "use strict";
   const DEMO = window.TINDA_DEMO === true;
+  const MOTION_OK = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // Logo image; the demo build inlines it as a data URI because it ships as one file.
+  const LOGO = window.TINDA_LOGO_URL || "/static/logo.png";
+  const PHOTO = window.TINDA_PHOTO_URL || "/static/bagsakan-market.jpg";
   const S = { user: null, meta: null, cache: {}, charts: [], sel: { c: 1, m: 1 }, models: null, prefill: null };
   let BUNDLE = null;
+  const DEMO_ARRIVALS = []; // arrivals recorded during this visit (demo only)
   const app = document.getElementById("app");
 
   // ------------------------------------------------------------------ utils
@@ -53,7 +58,19 @@
     bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4"/>',
     search: '<path d="M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM21 21l-5-5"/>',
     menu: '<path d="M3 6h18M3 12h18M3 18h18"/>',
+    vendor: '<path d="M3 6h11v10H3zM14 10h4l3 3v3h-7zM7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/>',
+    info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/>',
+    user: '<path d="M20 21v-1a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v1M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"/>',
+    lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
+    eyeOff: '<path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 6c6.5 0 10 6 10 6a17 17 0 0 1-3.2 3.9M6.6 6.6A17 17 0 0 0 2 12s3.5 6 10 6a9.8 9.8 0 0 0 5.4-1.6"/>',
+    login: '<path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4M10 17l5-5-5-5M15 12H3"/>',
+    shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/>',
+    store: '<path d="M3 9l1.5-5h15L21 9M3 9v11h18V9M3 9c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3c0 1.7 1.3 3 3 3s3-1.3 3-3M9 20v-6h6v6"/>',
+    truck: '<path d="M3 6h11v10H3zM14 10h4l3 3v3h-7zM7 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM17 19a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/>',
   };
+  const ICON_OF = { commodities: "commodity", commodity: "commodity", markets: "sourcing", market: "sourcing",
+    supply: "vendor", submissions: "reports", comparison: "margins", insights: "sourcing", scenarios: "simulator" };
   const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ""}</svg>`;
 
   function spark(values, w = 96, h = 26) {
@@ -66,7 +83,7 @@
     const last = pts[pts.length - 1];
     return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="30-day trend ${pctTxt(change * 100)}">
       <path d="${d} L${last[0]} ${h} L${pts[0][0]} ${h} Z" fill="${col}" opacity=".12"/>
-      <path d="${d}" fill="none" stroke="${col}" stroke-width="1.6" stroke-linejoin="round"/>
+      <path d="${d}" pathLength="1" fill="none" stroke="${col}" stroke-width="1.6" stroke-linejoin="round"/>
       <circle cx="${last[0]}" cy="${last[1]}" r="2.4" fill="${col}"/></svg>`;
   }
 
@@ -107,28 +124,40 @@
     if (method === "GET") {
       if (p === "/api/reports/validate") return demoValidate(+q.get("commodity_id"), S.user.market_id, +q.get("price_avg"));
       if (p === "/api/export.csv") throw new Error("CSV export runs on the live server (python app.py).");
+      if (p === "/api/dashboard/chart") {
+        // the bundle holds the 2-year chart for every combination; shorter ranges are sliced here
+        const full = B.shared[`/api/dashboard/chart?commodity_id=${q.get("commodity_id") || 0}&market_id=${q.get("market_id") || 0}&days=730`];
+        const n = Math.min(+q.get("days") || 365, full.dates.length), out = clone(full);
+        out.dates = full.dates.slice(-n);
+        if (full.mode === "index") {
+          out.values = full.values.slice(-n);
+          out.categories = Object.fromEntries(Object.entries(full.categories).map(([k, v]) => [k, v.slice(-n)]));
+        } else out.actual = full.actual.slice(-n);
+        return out;
+      }
+      if (p === "/api/arrivals") {
+        const base = get(path);
+        if (!base) throw new Error("Not available in the demo build: " + path);
+        const out = clone(base), mk = +q.get("market_id") || 0, cm = +q.get("commodity_id") || 0;
+        const extra = DEMO_ARRIVALS.filter((x) => (!mk || x.market_id === mk) && (!cm || x.commodity_id === cm)
+          && x.arrival_date >= q.get("start") && x.arrival_date <= q.get("end"));
+        if (extra.length) {
+          const kg = extra.reduce((t, x) => t + x.quantity_kg, 0);
+          out.records = [...extra, ...out.records].slice(0, 200);
+          out.summary.records += extra.length;
+          out.summary.recorded_kg = +(out.summary.recorded_kg + kg).toFixed(1);
+          out.summary.total_kg = +(out.summary.total_kg + kg).toFixed(1);
+        }
+        return out;
+      }
       const r = get(path) || get(p);
       if (!r) throw new Error("Not available in the demo build: " + p);
       return clone(r);
     }
-    // writes (kept in memory for this visit)
-    if (p === "/api/models/retrain") { const m = clone(B.shared["/api/models"]); return m; }
-    let mm = p.match(/^\/api\/margins\/(\d+)$/);
-    if (mm) {
-      const all = B.shared["/api/margins"];
-      const it = all.items.find((x) => x.id === +mm[1]);
-      Object.assign(it, { selling_price: +body.selling_price, updated_at: B.as_of, updated_by: S.user.display_name });
-      it.margin_pct = +(((it.selling_price - it.cost) / it.cost) * 100).toFixed(2);
-      it.profit_per_unit = +(it.selling_price - it.cost).toFixed(2);
-      it.tier = it.margin_pct < 0 ? "critical" : it.margin_pct < it.min_margin_pct ? "review" : "healthy";
-      it.flagged = it.tier !== "healthy";
-      all.items.sort((a, b) => a.margin_pct - b.margin_pct);
-      all.flagged = all.items.filter((x) => x.flagged).length;
-      all.critical = all.items.filter((x) => x.tier === "critical").length;
-      all.avg_margin = +(all.items.reduce((s, x) => s + x.margin_pct, 0) / all.items.length).toFixed(2);
-      for (const r of Object.values(B.roles)) if (r["/api/notifications"]) r["/api/notifications"] = demoNotifications(r["/api/notifications"]);
-      return clone(all);
-    }
+    // writes (kept in memory for this visit; the bundle itself never changes)
+    if (p === "/api/models/retrain") return clone(B.shared["/api/models"]);
+    if (p === "/api/dataset/upload") throw new Error("Dataset upload runs on the live server (python app.py).");
+    if (p === "/api/profile") { S.user.display_name = body.display_name || S.user.display_name; return { user: S.user }; }
     if (p === "/api/watchlist" || p.startsWith("/api/watchlist/")) {
       const list = B.roles[role]["/api/watchlist"] || (B.roles[role]["/api/watchlist"] = { items: [] });
       if (method === "DELETE") list.items = list.items.filter((w) => w.id !== +p.split("/").pop());
@@ -153,14 +182,24 @@
       const rep = { id: Date.now() % 100000, commodity_id: c.id, commodity: c.name, unit: c.unit, market: m.code, market_name: m.name, date: v.date,
         price_low: +body.price_low, price_high: +body.price_high, price_avg: +body.price_avg, reporter: S.user.display_name,
         reported_at: new Date().toISOString().slice(0, 19), expected_price: v.expected, z_score: v.z, verdict: v.verdict, status: "pending" };
-      for (const r of ["supplier", "admin"]) { const l = B.roles[r]["/api/reports"]; l.items.unshift({ ...rep }); }
+      for (const r of ["supplier", "admin", "store_owner"]) { const l = B.roles[r] && B.roles[r]["/api/reports"]; if (l) l.items.unshift({ ...rep }); }
       return { id: rep.id, validation: v };
     }
-    mm = p.match(/^\/api\/reports\/(\d+)\/review$/);
+    let mm = p.match(/^\/api\/reports\/(\d+)\/review$/);
     if (mm) {
-      for (const r of ["supplier", "admin"]) {
-        const it = B.roles[r]["/api/reports"].items.find((x) => x.id === +mm[1]);
+      for (const r of ["supplier", "admin", "store_owner"]) {
+        const l = B.roles[r] && B.roles[r]["/api/reports"];
+        const it = l && l.items.find((x) => x.id === +mm[1]);
         if (it) Object.assign(it, { status: body.decision, reviewer: S.user.display_name, reviewed_at: new Date().toISOString().slice(0, 19), note: body.note || "" });
+      }
+      return { ok: true };
+    }
+    mm = p.match(/^\/api\/reports\/(\d+)$/);
+    if (mm && method === "PUT") {
+      for (const r of ["supplier", "admin", "store_owner"]) {
+        const l = B.roles[r] && B.roles[r]["/api/reports"];
+        const it = l && l.items.find((x) => x.id === +mm[1]);
+        if (it) Object.assign(it, { price_low: +body.price_low, price_high: +body.price_high, price_avg: +body.price_avg, note: body.note || it.note });
       }
       return { ok: true };
     }
@@ -170,8 +209,91 @@
       l.items.push({ id: Date.now(), username: body.username, display_name: body.display_name || body.username, role: body.role, market: body.role === "supplier" && m ? m.code : null });
       return clone(l);
     }
-    if (p === "/api/profile") { S.user.display_name = body.display_name || S.user.display_name; return { user: S.user }; }
+    if (p === "/api/alerts/review") {
+      for (const [k, v] of Object.entries(B.shared)) {
+        if (!k.startsWith("/api/alerts?")) continue;
+        for (const e of v.items) if (body.keys.includes(e.key) && !e.reviewed) { e.reviewed = true; v.summary.open -= 1; v.summary.reviewed += 1; }
+      }
+      return { reviewed: body.keys.length };
+    }
+    if (p === "/api/alert-rules") {
+      const L = B.shared["/api/alert-rules"];
+      const item = ruleFromBody({ id: Date.now() % 100000 }, body);
+      L.items.push(item);
+      return clone(L);
+    }
+    mm = p.match(/^\/api\/alert-rules\/(\d+)$/);
+    if (mm) {
+      const L = B.shared["/api/alert-rules"];
+      if (method === "DELETE") L.items = L.items.filter((x) => x.id !== +mm[1]);
+      else { const i = L.items.findIndex((x) => x.id === +mm[1]); if (i >= 0) L.items[i] = ruleFromBody(L.items[i], { ...L.items[i], ...body }); }
+      B.shared["/api/alert-rules"] = { ...L, items: L.items };
+      return clone(B.shared["/api/alert-rules"]);
+    }
+    if (p === "/api/catalog/commodities") {
+      const L = B.shared["/api/catalog/commodities?status=all"];
+      const id = Math.max(0, ...L.items.map((x) => x.id)) + 1;
+      const item = { id, code: (body.code || "NEW" + id).toUpperCase(), name: body.name, category: body.category, unit: body.unit, description: body.description || "",
+        status: body.status || "active", updated_at: B.as_of, in_analytics: false, price: null, last_date: null, markets: 0 };
+      L.items.push(item);
+      return clone(item);
+    }
+    mm = p.match(/^\/api\/catalog\/commodities\/(\d+)$/);
+    if (mm) {
+      const L = B.shared["/api/catalog/commodities?status=all"];
+      const it = L.items.find((x) => x.id === +mm[1]);
+      if (it) Object.assign(it, { name: body.name ?? it.name, category: body.category ?? it.category, unit: body.unit ?? it.unit,
+        description: body.description ?? it.description, status: body.status ?? it.status, code: body.code ? body.code.toUpperCase() : it.code, updated_at: B.as_of });
+      return clone(it);
+    }
+    if (p === "/api/catalog/markets") {
+      const L = B.shared["/api/catalog/markets?status=all"];
+      const id = Math.max(0, ...L.items.map((x) => x.id)) + 1;
+      const item = { id, code: (body.code || "NEW").toUpperCase(), name: body.name, address: body.address || "", municipality: body.municipality, province: body.province,
+        status: body.status || "active", updated_at: B.as_of, vendors: 0, in_analytics: false, monitored: 0 };
+      L.items.push(item);
+      return clone(item);
+    }
+    mm = p.match(/^\/api\/catalog\/markets\/(\d+)$/);
+    if (mm) {
+      const L = B.shared["/api/catalog/markets?status=all"];
+      const it = L.items.find((x) => x.id === +mm[1]);
+      if (it) Object.assign(it, { name: body.name ?? it.name, address: body.address ?? it.address, municipality: body.municipality ?? it.municipality,
+        province: body.province ?? it.province, status: body.status ?? it.status, code: body.code ? body.code.toUpperCase() : it.code, updated_at: B.as_of });
+      return clone(it);
+    }
+    if (p === "/api/arrivals") {
+      const c = S.meta.commodities.find((x) => x.id === +body.commodity_id), m = S.meta.markets.find((x) => x.id === +body.market_id);
+      const f = { 1: 1, sack: 50, ton: 1000 }[body.unit] || 1;
+      const rec = { id: Date.now() % 100000, commodity_id: +body.commodity_id, market_id: +body.market_id, arrival_date: body.arrival_date, quantity: +body.quantity, unit: body.unit,
+        quantity_kg: +body.quantity * (body.unit === "sack" ? 50 : body.unit === "ton" ? 1000 : 1), origin: body.origin || "", commodity: c ? c.name : "", market: m ? m.code : "",
+        recorded_by_name: S.user.display_name, commodity_unit: c ? c.unit : "kg" };
+      DEMO_ARRIVALS.unshift(rec);
+      return { id: rec.id };
+    }
+    mm = p.match(/^\/api\/arrivals\/(\d+)$/);
+    if (mm) {
+      const r = DEMO_ARRIVALS.find((x) => x.id === +mm[1]);
+      if (r) Object.assign(r, { quantity: +body.quantity, unit: body.unit, arrival_date: body.arrival_date || r.arrival_date, origin: body.origin ?? r.origin });
+      return { ok: true };
+    }
+    if (p === "/api/market-reports") {
+      const key = `/api/market-reports?kind=${body.kind}&days=${body.days}`;
+      if (!B.shared[key]) throw new Error("This report period is computed on the live server (python app.py).");
+      return clone(B.shared[key]);
+    }
     throw new Error("Not available in the demo build");
+  }
+  // rule fields shown in the demo exactly as the server returns them
+  function ruleFromBody(base, body) {
+    const meta = S.meta;
+    const cid = +(body.commodity_id ?? base.commodity_id) || null, mid = +(body.market_id ?? base.market_id) || null;
+    const type = body.rule_type ?? base.rule_type;
+    const labels = { price_increase: "Price increase", price_decrease: "Price decrease", unusual_movement: "Unusual price movement", supply_decrease: "Supply decrease", market_difference: "Market price difference" };
+    return { ...base, name: body.name || base.name || labels[type], rule_type: type, type_label: labels[type], commodity_id: cid, market_id: mid,
+      commodity: cid ? meta.commodities.find((c) => c.id === cid)?.name : null, market: mid ? meta.markets.find((m) => m.id === mid)?.code : null,
+      threshold: +(body.threshold ?? base.threshold), window_days: type === "unusual_movement" ? 1 : +(body.window_days ?? base.window_days ?? 7),
+      active: body.active ?? base.active ?? true, created_by_name: S.user.display_name };
   }
   function demoValidate(cid, mid, price) {
     const f = BUNDLE.shared[`/api/forecast/${cid}/${mid}`];
@@ -181,23 +303,16 @@
     const z = Math.log(price / expected) / sigma;
     return { expected, z: +z.toFixed(2), verdict: Math.abs(z) < 2 ? "consistent" : Math.abs(z) < 3.5 ? "unusual" : "suspicious", date: f.forecast_dates[0] };
   }
-  function demoNotifications(n) {
-    const m = BUNDLE.shared["/api/margins"];
-    const items = n.items.filter((x) => x.kind !== "margin");
-    for (const it of m.items) if (it.flagged) items.push({ kind: "margin", severity: it.tier === "critical" ? "high" : "medium", title: `${it.name}: margin ${fmt(it.margin_pct, 1)}%`, detail: `Below your ${it.min_margin_pct}% floor - suggested price PHP ${it.suggested_price}`, link: "#margins" });
-    return { count: items.length, items };
-  }
-
   // ------------------------------------------------------------------ charts
   function destroyCharts() { S.charts.forEach((c) => c.destroy()); S.charts = []; }
   function baseOptions(yFmt = (v) => "₱" + fmt(v, 0)) {
     const grid = cssVar("--line"), tick = cssVar("--muted");
     return {
-      responsive: true, maintainAspectRatio: false, animation: false,
+      responsive: true, maintainAspectRatio: false, animation: MOTION_OK ? { duration: 500, easing: "easeOutQuart" } : false,
       interaction: { mode: "index", intersect: false },
       plugins: {
         legend: { display: false },
-        tooltip: { backgroundColor: cssVar("--fg"), titleColor: cssVar("--bg"), bodyColor: cssVar("--bg"), padding: 10, boxPadding: 4, usePointStyle: true,
+        tooltip: { backgroundColor: cssVar("--fg"), titleColor: cssVar("--bg"), bodyColor: cssVar("--bg"), padding: 10, boxPadding: 4, usePointStyle: true, cornerRadius: 6, titleFont: { weight: "600" },
           callbacks: { label: (ctx) => ctx.raw == null || ctx.dataset.noTip ? null : ` ${ctx.dataset.label}: ${yFmt(ctx.raw)}` } },
       },
       scales: {
@@ -216,23 +331,29 @@
   // ------------------------------------------------------------------ routing
   const ROUTES = {
     dashboard: { t: "Dashboard", roles: ["admin", "store_owner"], g: "Market", r: pageDashboard },
+    vendor: { t: "Vendor Dashboard", roles: ["supplier"], g: "Market", r: pageVendor },
     board: { t: "Price Board", roles: ["admin", "store_owner", "supplier"], g: "Market", r: pageBoard },
-    commodity: { t: "Commodities", roles: ["admin", "store_owner", "supplier"], g: "Market", r: pageCommodity },
+    commodities: { t: "Commodities", roles: ["admin", "store_owner", "supplier"], g: "Market", r: pageCommodities },
+    markets: { t: "Bagsakan Markets", roles: ["admin", "store_owner", "supplier"], g: "Market", r: pageMarkets },
+    supply: { t: "Supply and Arrivals", roles: ["admin", "store_owner", "supplier"], g: "Market", r: pageSupply },
+    submissions: { t: "Price Submissions", roles: ["admin", "store_owner"], g: "Market", r: pageSubmissions },
     alerts: { t: "Price Alerts", roles: ["admin", "store_owner"], g: "Market", r: pageAlerts },
-    forecast: { t: "Forecast Lab", roles: ["admin", "store_owner"], g: "Decide", r: pageForecast },
-    margins: { t: "Margin Control", roles: ["admin", "store_owner"], g: "Decide", r: pageMargins },
-    sourcing: { t: "Smart Sourcing", roles: ["admin", "store_owner"], g: "Decide", r: pageSourcing },
-    simulator: { t: "Scenario Simulator", roles: ["admin", "store_owner"], g: "Decide", r: pageSimulator },
-    watchlist: { t: "Watchlist", roles: ["admin", "store_owner", "supplier"], g: "Decide", r: pageWatchlist },
-    reports: { t: "Vendor Reports", roles: ["admin", "supplier"], g: "Market", r: pageReports },
+    reports: { t: "Market Reports", roles: ["admin", "store_owner"], g: "Market", r: pageReports },
+    forecast: { t: "Price Forecasting", roles: ["admin", "store_owner"], g: "Analysis", r: pageForecast },
+    comparison: { t: "Market Comparison", roles: ["admin", "store_owner", "supplier"], g: "Analysis", r: pageComparison },
+    insights: { t: "Supply & Market Insights", roles: ["admin", "store_owner"], g: "Analysis", r: pageInsights },
+    scenarios: { t: "Scenario Analysis", roles: ["admin", "store_owner"], g: "Analysis", r: pageScenarios },
+    watchlist: { t: "Watchlist", roles: ["admin", "store_owner", "supplier"], g: "Analysis", r: pageWatchlist },
     models: { t: "Models", roles: ["admin", "store_owner"], g: "System", r: pageModels },
     architecture: { t: "Architecture", roles: ["admin", "store_owner", "supplier"], g: "System", r: pageArchitecture },
     dataset: { t: "Dataset", roles: ["admin", "store_owner", "supplier"], g: "System", r: pageDataset },
     users: { t: "Users", roles: ["admin"], g: "System", r: pageUsers },
     audit: { t: "Audit Trail", roles: ["admin"], g: "System", r: pageAudit },
+    commodity: { t: "Commodity", roles: ["admin", "store_owner", "supplier"], g: null, r: pageCommodity },
+    market: { t: "Bagsakan Market", roles: ["admin", "store_owner", "supplier"], g: null, r: pageMarket },
     profile: { t: "My Profile", roles: ["admin", "store_owner", "supplier"], g: null, r: pageProfile },
   };
-  const homeFor = (role) => (role === "supplier" ? "board" : "dashboard");
+  const homeFor = (role) => (role === "supplier" ? "vendor" : "dashboard");
   function go(name) { if (location.hash.slice(1) === name) route(); else location.hash = name; }
 
   async function route() {
@@ -255,40 +376,54 @@
   function renderLogin() {
     destroyCharts();
     document.title = "Sign in · TINDA-PRICE Bagsakan";
-    const accts = [["admin", "admin123", "Admin", "Market office: approvals, models, governance"],
-      ["owner", "owner123", "Store Owner", "Aling Nena's Sari-Sari: forecasts, margins, sourcing"],
-      ["vendor", "vendor123", "Bagsakan Vendor", "Mang Ben, Balintawak stall 42: price reports"]];
+    // the sign-in page is designed in light tones; the saved theme applies again once you are inside
+    document.documentElement.setAttribute("data-theme", "light");
+    const accts = [["admin", "admin123", "Market Administrator", "Master data, users, dataset uploads, alert rules"],
+      ["owner", "owner123", "Market Price Monitor", "Verifies vendor prices, forecasts, alerts, market reports"],
+      ["vendor", "vendor123", "Bagsakan Vendor", "Mang Ben, Balintawak stall 42: submit and monitor prices"]];
+    const ROLE_ICON = { admin: "shield", owner: "store", vendor: "truck" };
+    const FEATURES = [["board", "Real-time prices"], ["forecast", "Price forecasting"], ["alerts", "Price alerts"], ["comparison", "Market comparison"]];
     app.innerHTML = `<div class="login">
       <section class="login-art">
-        <div class="brand"><div class="brand-mark">T</div><div><div class="brand-name">TINDA-PRICE Bagsakan</div><div class="brand-sub">Wholesale price intelligence</div></div></div>
-        <div><h1>Know the bagsakan price before the 3 AM trip.</h1>
-          <p>Daily wholesale prices from six bagsakan markets, 30-day forecasts, hoarding alerts and margin control for sari-sari stores and carinderias.</p></div>
-        <div class="chalk" aria-label="Sample price board">
-          <div class="chalk-row hd"><span>Balintawak · today</span><span class="p">₱/kg</span><span class="c">7d</span></div>
-          <div class="chalk-row"><span>Red Onion (Local)</span><span class="p">203.10</span><span class="c" style="color:#ff9b8c">▲ 21.4%</span></div>
-          <div class="chalk-row"><span>Tomato</span><span class="p">76.40</span><span class="c" style="color:#ff9b8c">▲ 8.1%</span></div>
-          <div class="chalk-row"><span>Cabbage (Scorpio)</span><span class="p">66.85</span><span class="c" style="color:#7fe08f">▼ 3.2%</span></div>
-          <div class="chalk-row"><span>Rice (Well-Milled)</span><span class="p">46.10</span><span class="c" style="color:#a9c6b9">■ 0.2%</span></div>
+        <header class="brand"><img class="brand-mark" src="${LOGO}" alt="" width="48" height="48"><div><div class="brand-name">TINDA-PRICE Bagsakan</div><div class="brand-sub">Wholesale price intelligence</div></div></header>
+        <div class="login-copy">
+          <h1>Know the bagsakan price before the <span class="hl">3 AM</span> trip.</h1>
+          <p>Daily wholesale prices from six bagsakan markets, forecasts with stated accuracy, configurable price alerts, and market comparison for vendors and buyers.</p>
+        </div>
+        <ul class="login-features">${FEATURES.map(([ic, t]) => `<li class="feature"><span class="feature-ic">${icon(ICON_OF[ic] || ic)}</span><strong>${t}</strong></li>`).join("")}</ul>
+        <div class="board" aria-label="Bagsakan Price Index, four staple commodities">
+          <div class="board-head"><span class="board-title">${icon("margins")}Bagsakan Price Index</span><span class="pill">Synthetic data</span></div>
+          <div class="board-cols"><span>Commodity</span><span class="n">₱/kg</span><span class="n">vs. yesterday</span></div>
+          <div id="landing-rows"><div class="board-row board-msg">Loading prices…</div></div>
         </div>
       </section>
-      <section class="login-form">
-        <form id="login-form" novalidate>
-          <div><h1>Sign in</h1><p class="muted small">${DEMO ? "Demo build: pick an account below. Changes you make stay in this browser tab." : "Use one of the demo accounts or your own login."}</p></div>
-          <label class="field">Username<input id="lg-user" autocomplete="username" required></label>
-          <label class="field">Password<input id="lg-pass" type="password" autocomplete="current-password" required></label>
-          <div class="err" id="lg-err" role="alert"></div>
-          <button class="btn primary" type="submit">Sign in</button>
-          <div class="eyebrow" style="margin-top:8px">Demo accounts</div>
-          <div class="demo-accts">${accts.map(([u, p, r, d]) => `<button type="button" class="demo-acct" data-u="${u}" data-p="${p}"><span><strong>${r}</strong><br><span class="muted small">${d}</span></span><span class="mono small muted">${u}</span></button>`).join("")}</div>
-          <p class="small muted">All prices are synthetic, generated for this prototype.</p>
-        </form>
+      <figure class="login-photo"><img src="${PHOTO}" alt="Vegetables on display at a wet market" width="800" height="534"></figure>
+      <section class="login-panel">
+        <div class="login-card">
+          <form id="login-form" novalidate>
+            <div class="login-title"><div class="eyebrow-rule">Welcome back</div><h2>Sign in</h2><p class="muted small">${DEMO ? "Demo build: pick an account below. Changes you make stay in this browser tab." : "Use one of the demo accounts or your own login."}</p></div>
+            <label class="field"><span class="field-label">${icon("user")}Username</span><span class="in-wrap"><input id="lg-user" autocomplete="username" placeholder="Enter your username" required></span></label>
+            <label class="field"><span class="field-label">${icon("lock")}Password</span><span class="in-wrap"><input id="lg-pass" type="password" autocomplete="current-password" placeholder="Enter your password" required><button type="button" class="pw-toggle" id="lg-toggle" aria-label="Show password" aria-pressed="false">${icon("eye")}</button></span></label>
+            <div class="err" id="lg-err" role="alert"></div>
+            <button class="btn primary login-submit" type="submit">${icon("login")}<span>Sign in</span></button>
+          </form>
+          <div class="divider">Demo accounts</div>
+          <div class="demo-accts">${accts.map(([u, p, r, d]) => `<button type="button" class="demo-acct" data-u="${u}" data-p="${p}"><span class="acct-ic">${icon(ROLE_ICON[u])}</span><span class="acct-text"><strong>${r}</strong><span class="muted small">${d}</span></span><span class="acct-user mono">${u}</span></button>`).join("")}</div>
+          <p class="small muted login-note">${icon("info")}<span>All prices are synthetic, generated for this prototype.</span></p>
+        </div>
       </section></div>`;
+    // real prices from the public, read-only endpoint; the rest of the board stays behind sign-in
+    const landingRows = (rows) => rows.map((r) => `<div class="board-row"><span>${esc(r.name)}</span><span class="n">${fmt(r.price)}</span><span class="n">${chg(r.chg_1d)}</span></div>`).join("");
+    const setLanding = (html) => { const host = $("#landing-rows"); if (host) host.innerHTML = html; };
+    api("/api/landing/board").then((d) => setLanding(d.rows.length ? landingRows(d.rows) : '<div class="board-row board-msg">No prices yet.</div>'))
+      .catch(() => setLanding('<div class="board-row board-msg">Prices are unavailable right now.</div>'));
     const doLogin = async (u, p) => {
       try { const r = await api("/api/login", { method: "POST", body: { username: u, password: p } }); S.user = r.user; await boot(); }
       catch (e) { $("#lg-err").textContent = e.message; }
     };
     $("#login-form").addEventListener("submit", (e) => { e.preventDefault(); doLogin($("#lg-user").value.trim(), $("#lg-pass").value); });
     $$(".demo-acct").forEach((b) => b.addEventListener("click", () => doLogin(b.dataset.u, b.dataset.p)));
+    $("#lg-toggle").onclick = () => { const p = $("#lg-pass"), show = p.type === "password"; p.type = show ? "text" : "password"; const b = $("#lg-toggle"); b.innerHTML = icon(show ? "eyeOff" : "eye"); b.setAttribute("aria-label", show ? "Hide password" : "Show password"); b.setAttribute("aria-pressed", String(show)); };
   }
 
   // ------------------------------------------------------------------ shell
@@ -307,8 +442,8 @@
     for (const [k, r] of Object.entries(ROUTES)) if (r.g && r.roles.includes(u.role)) (groups[r.g] = groups[r.g] || []).push([k, r]);
     app.innerHTML = `<div class="shell">
       <aside class="side" id="side">
-        <div class="brand"><div class="brand-mark">T</div><div><div class="brand-name">TINDA-PRICE</div><div class="brand-sub">BAGSAKAN · v2</div></div></div>
-        ${Object.entries(groups).map(([g, rs]) => `<nav class="nav nav-group" aria-label="${g}"><div class="nav-label">${g}</div>${rs.map(([k, r]) => `<a href="#${k}" data-r="${k}">${icon(k)}<span>${r.t}</span>${k === "reports" && u.role === "admin" ? '<span class="badge" id="nav-rep" hidden></span>' : ""}</a>`).join("")}</nav>`).join("")}
+        <div class="brand"><img class="brand-mark" src="${LOGO}" alt="" width="52" height="52"><div><div class="brand-name">TINDA-PRICE</div><div class="brand-sub">BAGSAKAN · v2</div></div></div>
+        ${Object.entries(groups).map(([g, rs]) => `<nav class="nav nav-group" aria-label="${g}"><div class="nav-label">${g}</div>${rs.map(([k, r]) => `<a href="#${k}" data-r="${k}">${icon(ICON_OF[k] || k)}<span>${r.t}</span>${k === "submissions" ? '<span class="badge" id="nav-rep" hidden></span>' : ""}</a>`).join("")}</nav>`).join("")}
         <div class="side-foot">Data as of <strong>${fmtDate(S.meta.as_of)}</strong><br>${S.meta.markets.length} markets · ${S.meta.commodities.length} commodities · synthetic dataset</div>
       </aside>
       <div class="main">
@@ -330,10 +465,10 @@
     pop("#bell", "#bell-pop"); pop("#me", "#me-pop");
     document.addEventListener("click", (e) => { if (!e.target.closest(".popover")) $$(".popover").forEach((p) => (p.hidden = true)); if (!e.target.closest(".side,#menu-btn")) $("#side")?.classList.remove("open"); if (!e.target.closest(".search")) $("#q-res") && ($("#q-res").hidden = true); });
     $("#logout").onclick = async () => { await api("/api/logout", { method: "POST" }); S.user = null; S.cache = {}; location.hash = ""; renderLogin(); };
-    const themes = ["system", "light", "dark"];
+    const themes = ["light", "dark", "system"];
     const applyTheme = (t) => { if (t === "system") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", t); $("#theme-name").textContent = t; };
-    applyTheme(lsGet("theme", "system"));
-    $("#theme-btn").onclick = () => { const t = themes[(themes.indexOf(lsGet("theme", "system")) + 1) % 3]; lsSet("theme", t); applyTheme(t); route(); };
+    applyTheme(lsGet("theme", "light"));
+    $("#theme-btn").onclick = () => { const t = themes[(themes.indexOf(lsGet("theme", "light")) + 1) % 3]; lsSet("theme", t); applyTheme(t); route(); };
     // search
     const q = $("#q"), res = $("#q-res");
     const syn = { sibuyas: "onion", bawang: "garlic", kamatis: "tomato", repolyo: "cabbage", baboy: "pork", manok: "chicken", bigas: "rice", itlog: "eggs", isda: "fish", luya: "ginger", sili: "chili", saging: "banana", mangga: "mango", talong: "eggplant", patatas: "potato" };
@@ -364,30 +499,64 @@
   // ================================================================== PAGES
   async function pageDashboard(page) {
     const d = await api("/api/dashboard");
+    // a server started before these fields existed still answers: show what it has instead of failing
+    d.recent_reports = d.recent_reports || [];
+    d.updates = d.updates || [];
+    d.markets_rank = d.markets_rank || { highest: [], lowest: [] };
     const k = d.kpis;
+    k.markets = k.markets ?? S.meta.markets.length;
+    k.commodities = k.commodities ?? S.meta.commodities.length;
+    k.alerts_medium_7d = k.alerts_medium_7d ?? 0;
     const cats = Object.keys(d.bpi.categories);
-    let range = lsGet("dashRange", "365"), on = new Set(lsGet("dashCats", []));
+    const omax = Math.max(4, ...d.outlook.map((o) => Math.abs(o.expected_14d || 0)));
+    const colors = SERIES();
+    let range = lsGet("dashRange", "365"), market = lsGet("dashMarket", 0), commodity = lsGet("dashCommodity", 0), on = new Set(lsGet("dashCats", []));
+    const outlookRow = (o) => { const v = o.expected_14d || 0, w = Math.min(50, (Math.abs(v) / omax) * 50);
+      return `<div class="outlook-row"><div class="outlook-name"><div class="t">${esc(o.name)}</div></div><div class="outlook-val">${chg(o.expected_14d)}</div><div class="outlook-meta muted small">${peso(o.price)} → ${peso(o.predicted_14d)}<br><span title="80% confidence band">±${fmt(o.band_pct, 0)}% band</span></div><div class="outlook-move" role="img" aria-label="${esc(o.name)}: ${pctTxt(v)} expected in 14 days"><div class="move-track"><span class="move-fill ${dirCls(v)}" style="${v < 0 ? "right" : "left"}:50%;width:${w.toFixed(1)}%"></span></div></div><span class="pill${v > 3 ? " accent" : v < -3 ? " good" : ""}">${v > 3 ? "Buy early" : v < -3 ? "Wait" : "Steady"}</span></div>`; };
+    const rankRow = (m) => `<div class="list-row"><div class="grow"><div class="t">${esc(m.name)}</div><div class="muted small">${esc(m.code)}</div></div>${chg(m.vs_national)}</div>`;
+    const updateRow = (u) => `<div class="list-row"><div class="grow"><div class="t">${esc(u.commodity)}</div><div class="muted small">${esc(u.market)} · ${peso(u.price)}/${esc(u.unit)}</div></div>${chg(u.chg_1d)}</div>`;
+    const recentTable = d.recent_reports.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Commodity</th><th>Market</th><th class="n">Reported</th><th class="n">Model expected</th><th>Check</th><th>Status</th></tr></thead><tbody>${d.recent_reports.map((r) => `<tr><td class="small num">${shortDate(r.date)}</td><td>${esc(r.commodity)}</td><td>${esc(r.market)}</td><td class="n num">${peso(r.price_avg)}</td><td class="n num">${peso(r.expected_price)}</td><td>${verdictPill(r.verdict)}</td><td>${statusPill(r.status)}</td></tr>`).join("")}</tbody></table></div>` : '<div class="empty small">No vendor submissions yet.</div>';
+    const marketSel = `<option value="0" ${market ? "" : "selected"}>All markets</option>${marketOptions(market)}`;
+    const commoditySel = `<option value="0" ${commodity ? "" : "selected"}>Price index · all commodities</option>${commodityOptions(commodity)}`;
     page.innerHTML = `
       <div class="page-head"><div><div class="eyebrow">Bagsakan market overview</div><h1>Magandang umaga, ${esc(S.user.display_name.split(" ")[0])}</h1>
-        <p>Wholesale prices across ${S.meta.markets.length} bagsakan markets as of ${fmtDate(d.as_of)}. Arrows show price direction for a buyer: <span class="up">▲ dearer</span>, <span class="down">▼ cheaper</span>.</p></div>
+        <p>Wholesale prices across ${k.markets} bagsakan markets as of ${fmtDate(d.as_of)}. Arrows show price direction for a buyer: <span class="up">▲ dearer</span>, <span class="down">▼ cheaper</span>.</p></div>
         <a class="btn" href="#board">Open price board</a></div>
       <section class="kpis" aria-label="Key figures">
         <div class="kpi hero"><span class="eyebrow">Bagsakan Price Index</span><span class="v">${fmt(k.bpi, 1)}</span><span class="sub"><span>7d ${chg(k.bpi_7d)}</span><span>30d ${chg(k.bpi_30d)}</span><span>YoY ${chg(k.bpi_yoy)}</span></span></div>
-        <div class="kpi"><span class="eyebrow">This week</span><span class="v"><span class="up">${k.rising}</span> / <span class="down">${k.falling}</span></span><span class="sub">rising / falling · ${k.stable} stable</span></div>
-        <div class="kpi"><span class="eyebrow">Price alerts · 7 days</span><span class="v">${k.alerts_7d}</span><span class="sub">${k.high_alerts_7d ? `<span class="pill bad">${k.high_alerts_7d} high</span>` : '<span class="pill good">none high</span>'}<a href="#alerts">Review</a></span></div>
-        <div class="kpi"><span class="eyebrow">Forecast accuracy</span><span class="v">${fmt(k.best_mape, 1)}%</span><span class="sub">${esc(k.best_model_label)} · MAPE · ${pctTxt(k.best_skill)} vs naive</span></div>
+        <div class="kpi"><span class="eyebrow">Monitored markets</span><span class="v">${k.markets}</span><span class="sub">daily prices from every bagsakan market</span></div>
+        <div class="kpi"><span class="eyebrow">Commodities</span><span class="v">${k.commodities}</span><span class="sub">tracked in each market</span></div>
+        <div class="kpi"><span class="eyebrow">Commodities this week</span><span class="v"><span class="up">${k.rising}</span><span class="flat"> · ${k.stable}</span><span class="down"> · ${k.falling}</span></span><span class="sub">rising · stable · falling</span></div>
+        <div class="kpi"><span class="eyebrow">Price alerts · 7 days</span><span class="v">${k.alerts_7d}</span><span class="sub"><span class="pill bad">${k.high_alerts_7d} high</span><span class="pill warn">${k.alerts_medium_7d} medium</span><a href="#alerts">Review</a></span></div>
+        <div class="kpi"><span class="eyebrow">Model performance · MAPE</span><span class="v">${fmt(k.best_mape, 1)}%</span><span class="sub"><span>MAE ${peso(k.best_mae)}</span><span>RMSE ${peso(k.best_rmse)}</span><span class="muted">${esc(k.best_model_label)}</span></span></div>
         <div class="kpi"><span class="eyebrow">Arrivals · 7 days</span><span class="v">${fmt(k.arrivals_7d / 1e6, 2)}M kg</span><span class="sub">${chg(-k.arrivals_chg)} supply vs last week</span></div>
       </section>
       <section class="grid g-main">
-        <div class="card"><div class="card-head"><div><h2>Bagsakan Price Index</h2><p>Geometric mean of all 36 commodities, volume-weighted across markets. Dec 2024 = 100.</p></div>${rangeSeg("dash-range", range)}</div>
-          <div class="chips" id="cat-chips" style="margin-bottom:10px"></div><div class="chart tall"><canvas id="c-bpi" aria-label="Bagsakan Price Index chart"></canvas></div></div>
-        <div class="card"><div class="card-head"><div><h2>14-day outlook</h2><p>Expected move from each series' best model</p></div><a class="small" href="#forecast">Forecast Lab</a></div>
-          <div class="list">${d.outlook.map((o) => `<div class="list-row"><div class="grow"><div class="t">${esc(o.name)}</div><div class="muted small">${peso(o.price)}/${o.unit} today</div></div>${chg(o.expected_14d)}<span class="pill ${o.expected_14d > 3 ? "bad" : o.expected_14d < -3 ? "good" : ""}">${o.expected_14d > 3 ? "Buy early" : o.expected_14d < -3 ? "Wait" : "Steady"}</span></div>`).join("")}</div></div>
+        <div class="card fill">
+          <div class="card-head"><div><h2 id="chart-title">Bagsakan Price Index</h2><p id="chart-sub"></p></div>${rangeSeg("dash-range", range)}</div>
+          <div class="toolbar chart-filters">
+            <label class="field">Market<select class="input" id="dash-market" aria-label="Market">${marketSel}</select></label>
+            <label class="field">Commodity<select class="input" id="dash-commodity" aria-label="Commodity">${commoditySel}</select></label>
+          </div>
+          <div id="chart-legend"></div>
+          <div class="chips" id="cat-chips" style="margin-bottom:10px"></div>
+          <div class="chart tall"><canvas id="c-bpi" aria-label="Dashboard price chart"></canvas></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><div><h2>14-day outlook</h2><p>Predicted price, expected move and confidence from each series' best model</p></div><a class="small" href="#forecast">Forecast Lab</a></div>
+          <div class="outlook">${d.outlook.map(outlookRow).join("")}</div>
+        </div>
       </section>
       <section class="grid g2">
-        ${["gainers", "losers"].map((key) => `<div class="card"><div class="card-head"><h2>${key === "gainers" ? "Biggest increases" : "Biggest decreases"} · 7 days</h2></div><div class="list">${d[key].map((g) => `<div class="list-row click" data-c="${g.id}" style="cursor:pointer"><div class="grow"><div class="t">${esc(g.name)}</div><div class="muted small">${esc(g.category)}</div></div>${spark(g.spark)}<div style="text-align:right;min-width:92px"><div class="num">${peso(g.price)}</div>${chg(g.chg_7d)}</div></div>`).join("")}</div></div>`).join("")}
+        ${["gainers", "losers"].map((key) => `<div class="card"><div class="card-head"><h2>${key === "gainers" ? "Top 5 increases" : "Top 5 decreases"} · 7 days</h2></div><div class="list">${d[key].map((g) => `<div class="list-row click" data-c="${g.id}" style="cursor:pointer"><div class="grow"><div class="t">${esc(g.name)}</div><div class="muted small">${esc(g.category)}</div></div>${spark(g.spark)}<div style="text-align:right;min-width:92px"><div class="num">${peso(g.price)}</div>${chg(g.chg_7d)}</div></div>`).join("")}</div></div>`).join("")}
       </section>
-      <section class="card"><div class="card-head"><div><h2>Where it's cheaper today</h2><p>Each market's price vs. the national average. Blue is cheaper, red is dearer.</p></div><div class="legend"><span><i style="background:var(--div-neg);height:10px"></i>−15% or less</span><span><i style="background:var(--div-mid);height:10px"></i>at average</span><span><i style="background:var(--div-pos);height:10px"></i>+15% or more</span></div></div>
+      <section class="grid g2">
+        <div class="card"><div class="card-head"><div><h2>Highest and lowest priced markets</h2><p>Average premium over the national price, across all commodities</p></div></div>
+          <div class="grid g2" style="gap:18px"><div><div class="eyebrow">Highest priced</div><div class="list">${d.markets_rank.highest.map(rankRow).join("")}</div></div><div><div class="eyebrow">Lowest priced</div><div class="list">${d.markets_rank.lowest.map(rankRow).join("")}</div></div></div></div>
+        <div class="card"><div class="card-head"><div><h2>Latest price updates</h2><p>Biggest one-day moves across markets, as of ${fmtDate(d.as_of)}</p></div></div><div class="list">${d.updates.map(updateRow).join("")}</div></div>
+      </section>
+      <section class="card"><div class="card-head"><div><h2>Recent vendor submissions</h2><p>Latest price reports from bagsakan vendors, checked against the model</p></div>${S.user.role === "admin" ? '<a class="small" href="#reports">Vendor Reports</a>' : ""}</div>${recentTable}</section>
+      <section class="card"><div class="card-head"><div><h2>Where it's cheaper today</h2><p>Each market's price vs. the national average. Green is cheaper, red is dearer.</p></div><div class="legend"><span><i style="background:var(--div-neg);height:10px"></i>−15% or less</span><span><i style="background:var(--div-mid);height:10px"></i>at average</span><span><i style="background:var(--div-pos);height:10px"></i>+15% or more</span></div></div>
         <div class="table-wrap"><table class="heat"><thead><tr><th></th>${d.heatmap.markets.map((m) => `<th title="${esc(S.meta.markets.find((x) => x.code === m)?.name)}">${m}</th>`).join("")}</tr></thead><tbody>
         ${d.heatmap.rows.map((r) => `<tr><td class="name">${esc(r.name)}</td>${r.cells.map((v) => `<td style="${heatStyle(v)}" title="${pctTxt(v)} vs national">${pctTxt(v, 0)}</td>`).join("")}</tr>`).join("")}</tbody></table></div></section>
       <section class="grid g3">
@@ -396,18 +565,43 @@
         <div class="card"><div class="card-head"><div><h2>Daily arrivals</h2><p>Total kg delivered to all markets, 90 days</p></div></div><div class="chart short"><canvas id="c-arr"></canvas></div></div>
       </section>`;
     $$("[data-c]", page).forEach((el) => (el.onclick = () => { S.sel.c = +el.dataset.c; lsSet("selC", S.sel.c); go("commodity"); }));
-    const colors = SERIES();
     const drawChips = () => { $("#cat-chips").innerHTML = cats.map((c, i) => `<button class="chip ${on.has(c) ? "on" : ""}" data-cat="${esc(c)}"><span class="sw" style="background:${colors[i]}"></span>${esc(c)}</button>`).join(""); $$("#cat-chips .chip").forEach((b) => (b.onclick = () => { on.has(b.dataset.cat) ? on.delete(b.dataset.cat) : on.add(b.dataset.cat); lsSet("dashCats", [...on]); drawChips(); draw(); })); };
     let chart;
-    const draw = () => {
+    // the main chart: the price index (optionally for one market) or one commodity's actual vs. forecast
+    const draw = async () => {
+      const cd = await api(`/api/dashboard/chart?commodity_id=${commodity}&market_id=${market}&days=${range}`);
       chart && chart.destroy(); S.charts = S.charts.filter((c) => c !== chart);
-      const n = +range, labels = d.bpi.dates.slice(-n);
-      const ds = [line("All commodities", d.bpi.values.slice(-n), cssVar("--fg"), { borderWidth: 2.5 })];
-      cats.forEach((c, i) => on.has(c) && ds.push(line(c, d.bpi.categories[c].slice(-n), colors[i], { borderWidth: 1.5 })));
-      chart = mkChart($("#c-bpi"), { type: "line", data: { labels, datasets: ds }, options: baseOptions((v) => fmt(v, 0)) });
+      if (cd.mode === "index") {
+        $("#chart-title").textContent = market ? `Bagsakan Price Index · ${mName(market)}` : "Bagsakan Price Index";
+        $("#chart-sub").textContent = market ? "Price index of this market's commodities. Dec 2024 = 100." : "Geometric mean of all commodities, volume-weighted across markets. Dec 2024 = 100.";
+        $("#chart-legend").innerHTML = legendHtml([["All commodities", cssVar("--fg")]]);
+        drawChips();
+        const ds = [line("All commodities", cd.values, cssVar("--fg"), { borderWidth: 2.5 })];
+        cats.forEach((c, i) => on.has(c) && ds.push(line(c, cd.categories[c], colors[i], { borderWidth: 1.5 })));
+        chart = mkChart($("#c-bpi"), { type: "line", data: { labels: cd.dates, datasets: ds }, options: baseOptions((v) => fmt(v, 0)) });
+      } else {
+        $("#chart-title").textContent = `${cd.commodity.name} · ${market ? mName(market) : "national average"}`;
+        $("#chart-sub").textContent = market ? "Actual prices, the best model's 28-day backtest, and its 30-day forecast with the 80% band." : "National average. The forecast is the mean of the market forecasts, with the 80% band.";
+        $("#chart-legend").innerHTML = legendHtml([["Actual", cssVar("--fg")], ["Backtest", cssVar("--muted"), true], ["Forecast", cssVar("--primary"), true]]);
+        $("#cat-chips").innerHTML = "";
+        const hist = cd.dates, fd = cd.forecast_dates, nH = hist.length, nF = fd.length, pad = (len) => Array(len).fill(null);
+        const bt = pad(nH + nF);
+        cd.backtest_dates.forEach((dt, t) => { const idx = hist.indexOf(dt); if (idx >= 0) bt[idx] = cd.backtest[t]; });
+        const last = cd.actual[nH - 1];
+        const ds = [
+          line("Actual", [...cd.actual, ...pad(nF)], cssVar("--fg"), { borderWidth: 2 }),
+          line("80% low", [...pad(nH - 1), last, ...cd.lower], cssVar("--primary"), { borderWidth: 0, noTip: true, pointHoverRadius: 0 }),
+          line("80% high", [...pad(nH - 1), last, ...cd.upper], cssVar("--primary"), { borderWidth: 0, fill: "-1", backgroundColor: alpha(cssVar("--primary"), 0.14), noTip: true, pointHoverRadius: 0 }),
+          line("Backtest", bt, cssVar("--muted"), { borderWidth: 1.6, borderDash: [5, 4] }),
+          line("Forecast", [...pad(nH - 1), last, ...cd.forecast], cssVar("--primary"), { borderWidth: 2.2, borderDash: [6, 4] }),
+        ];
+        chart = mkChart($("#c-bpi"), { type: "line", data: { labels: [...hist, ...fd], datasets: ds }, options: baseOptions() });
+      }
     };
-    drawChips(); draw();
+    $("#dash-market").onchange = (e) => { market = +e.target.value; lsSet("dashMarket", market); draw(); };
+    $("#dash-commodity").onchange = (e) => { commodity = +e.target.value; lsSet("dashCommodity", commodity); draw(); };
     bindSeg("dash-range", (v) => { range = v; lsSet("dashRange", v); draw(); });
+    draw().catch(() => { $("#chart-sub").textContent = "Chart data is not available. If you just updated the app, restart the server (python app.py)."; });
     const ao = baseOptions((v) => fmt(v / 1e3, 0) + "t");
     mkChart($("#c-arr"), { type: "bar", data: { labels: d.arrivals.dates, datasets: [{ label: "Arrivals (kg)", data: d.arrivals.values, backgroundColor: alpha(cssVar("--s1"), 0.8), borderRadius: 2, barPercentage: 0.9, categoryPercentage: 1 }] }, options: { ...ao, plugins: { ...ao.plugins, tooltip: { ...ao.plugins.tooltip, callbacks: { label: (c) => ` ${fmt(c.raw, 0)} kg` } } } } });
   }
@@ -422,298 +616,805 @@
 
   // ------------------------------------------------------------------ price board
   async function pageBoard(page) {
-    const d = await api("/api/board");
-    let cat = lsGet("boardCat", "All"), view = lsGet("boardView", "avg");
-    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Presyo ngayon · ${fmtDate(d.as_of)}</div><h1>Bagsakan Price Board</h1><p>Wholesale price per kg (eggs per tray of 30). The cheapest market for each item is highlighted. Click a row for its history and forecast.</p></div>
-      <div class="toolbar">${rangeSeg("b-view", view, [["avg", "Average"], ["range", "Low–High"], ["retail", "Palengke retail"]])}${!DEMO ? '<a class="btn sm" href="/api/export.csv">Export CSV</a>' : ""}</div></div>
-      <div class="chips" id="b-cats">${["All", ...S.meta.categories].map((c) => `<button class="chip ${c === cat ? "on" : ""}" data-v="${esc(c)}">${esc(c)}</button>`).join("")}</div>
-      <div class="card"><div class="table-wrap"><table><thead><tr><th>Commodity</th><th class="n">National</th><th>30 days</th><th class="n">1d</th><th class="n">7d</th>${d.markets.map((m) => `<th class="n" title="${esc(m.name)}">${m.code}</th>`).join("")}</tr></thead><tbody id="b-body"></tbody></table></div></div>
-      <p class="small muted">Markets: ${d.markets.map((m) => `<strong>${m.code}</strong> ${esc(m.name)}`).join(" · ")}</p>`;
+    let market = lsGet("boardMarket", 0), days = lsGet("boardDays", "1"), cat = lsGet("boardCat", "All"),
+      com = lsGet("boardCom", 0), sort = lsGet("boardSort", "none"), view = lsGet("boardView", "avg");
+    const d = await api(`/api/board?market_id=${market}&days=${days}`);
+    const sortFns = { high: (a, b) => b.overall_avg - a.overall_avg, low: (a, b) => a.overall_avg - b.overall_avg,
+      up: (a, b) => b.chg_7d - a.chg_7d, down: (a, b) => a.chg_7d - b.chg_7d };
+    const marketOpts = `<option value="0" ${market ? "" : "selected"}>All markets (national)</option>${marketOptions(market)}`;
+    const comOpts = `<option value="0" ${com ? "" : "selected"}>All commodities</option>${commodityOptions(com)}`;
+    const catOpts = ["All", ...S.meta.categories].map((c) => `<option value="${esc(c)}" ${c === cat ? "selected" : ""}>${esc(c === "All" ? "All categories" : c)}</option>`).join("");
+    const sortOpts = [["none", "Default order"], ["high", "Highest price"], ["low", "Lowest price"], ["up", "Largest price increase (7 days)"], ["down", "Largest price decrease (7 days)"]]
+      .map(([v, l]) => `<option value="${v}" ${v === sort ? "selected" : ""}>${l}</option>`).join("");
+    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Presyo ngayon · ${fmtDate(d.as_of)}</div><h1>Bagsakan Price Board</h1><p>Wholesale prices per kilogram (eggs per tray of 30), ${market ? `at ${esc(mName(market))}` : "as a national average"}. The cheapest market for each commodity is highlighted. Click a row for its history, market comparison and forecast.</p></div>
+      ${!DEMO ? '<a class="btn sm" href="/api/export.csv">Export CSV</a>' : ""}</div>
+      <section class="card board-filters">
+        <div class="form-grid">
+          <label class="field">Bagsakan market<select class="input" id="bf-market">${marketOpts}</select></label>
+          <label class="field">Commodity<select class="input" id="bf-com">${comOpts}</select></label>
+          <label class="field">Category<select class="input" id="bf-cat">${catOpts}</select></label>
+          <label class="field">Sort by<select class="input" id="bf-sort">${sortOpts}</select></label>
+        </div>
+        <div class="toolbar">${rangeSeg("bf-days", String(days), [["1", "1 day"], ["7", "7 days"], ["30", "30 days"]])}${rangeSeg("b-view", view, [["avg", "Market average"], ["range", "Low–High"], ["compare", "Market comparison"], ["summary", "Price summary"]])}</div>
+      </section>
+      <div class="card"><div class="table-wrap"><table class="board-table"><thead id="b-head"></thead><tbody id="b-body"></tbody></table></div></div>`;
+    const summaryHead = ["Lowest wholesale", "Highest wholesale", "Average wholesale", "Price difference", "Previous recorded", "Current recorded", "Last updated", "Unit"];
+    const marketCell = (r, m) => {
+      if (view === "range") return `<td class="n num">${fmt(m.low, 0)}–${fmt(m.high, 0)}</td>`;
+      if (view === "compare") return `<td class="n">${chg((m.avg / r.current - 1) * 100)}</td>`;
+      return `<td class="n num"><span class="${m.market_id === r.cheapest_market_id ? "cell-best" : ""}" style="padding:2px 6px">${fmt(m.avg)}</span><div>${chg(m.chg_7d)}</div></td>`;
+    };
     const draw = () => {
-      $("#b-body").innerHTML = d.rows.filter((r) => cat === "All" || r.category === cat).map((r) => `<tr class="click" data-c="${r.id}"><td><strong>${esc(r.name)}</strong><div class="muted small">${esc(r.category)} · per ${r.unit}</div></td>
-        <td class="n num"><strong>${fmt(r.national)}</strong></td><td>${spark(r.spark)}</td><td class="n">${chg(r.chg_1d)}</td><td class="n">${chg(r.chg_7d)}</td>
-        ${r.markets.map((m) => `<td class="n num"><span class="${m.market_id === r.cheapest_market_id && view === "avg" ? "cell-best" : ""}" style="padding:2px 6px">${view === "avg" ? fmt(m.avg) : view === "range" ? `${fmt(m.low, 0)}–${fmt(m.high, 0)}` : fmt(m.retail, 0)}</span>${view === "avg" ? `<div>${chg(m.chg_7d)}</div>` : ""}</td>`).join("")}</tr>`).join("");
-      $$("#b-body tr").forEach((tr) => (tr.onclick = () => { S.sel.c = +tr.dataset.c; lsSet("selC", S.sel.c); go("commodity"); }));
+      const rows = d.rows.filter((r) => (cat === "All" || r.category === cat) && (!com || r.id === com));
+      if (sortFns[sort]) rows.sort(sortFns[sort]);
+      const common = `<th>Commodity</th><th class="n">Overall average</th><th>30-day trend</th><th class="n">1-day change</th><th class="n">7-day change</th>`;
+      $("#b-head").innerHTML = `<tr>${common}${view === "summary" ? summaryHead.map((h) => `<th class="n">${h}</th>`).join("") : d.markets.map((m) => `<th class="n mk" title="${esc(m.name)}">${esc(m.name)}</th>`).join("")}</tr>`;
+      $("#b-body").innerHTML = rows.map((r) => `<tr class="click" data-c="${r.id}"><td><strong>${esc(r.name)}</strong><div class="muted small">${esc(r.category)} · per ${esc(r.unit)}</div></td>
+        <td class="n num"><strong>${fmt(r.overall_avg)}</strong></td><td>${spark(r.spark)}</td><td class="n">${chg(r.chg_1d)}</td><td class="n">${chg(r.chg_7d)}</td>
+        ${view === "summary"
+          ? [r.lowest, r.highest, r.overall_avg, r.difference, r.previous, r.current].map((v) => `<td class="n num">${peso(v)}</td>`).join("") + `<td class="n small">${shortDate(r.last_updated)}</td><td class="n small">per ${esc(r.unit)}</td>`
+          : r.markets.map((m) => marketCell(r, m)).join("")}</tr>`).join("")
+        || `<tr><td colspan="20" class="empty">No commodities match these filters.</td></tr>`;
+      $$("#b-body tr[data-c]").forEach((tr) => (tr.onclick = () => { S.sel.c = +tr.dataset.c; lsSet("selC", S.sel.c); go("commodity"); }));
     };
     draw();
-    $$("#b-cats .chip").forEach((b) => (b.onclick = () => { cat = b.dataset.v; lsSet("boardCat", cat); $$("#b-cats .chip").forEach((x) => x.classList.toggle("on", x === b)); draw(); }));
+    $("#bf-market").onchange = (e) => { market = +e.target.value; lsSet("boardMarket", market); route(); };
+    $("#bf-com").onchange = (e) => { com = +e.target.value; lsSet("boardCom", com); draw(); };
+    $("#bf-cat").onchange = (e) => { cat = e.target.value; lsSet("boardCat", cat); draw(); };
+    $("#bf-sort").onchange = (e) => { sort = e.target.value; lsSet("boardSort", sort); draw(); };
+    bindSeg("bf-days", (v) => { days = v; lsSet("boardDays", v); route(); });
     bindSeg("b-view", (v) => { view = v; lsSet("boardView", v); draw(); });
   }
 
-  // ------------------------------------------------------------------ commodity
+  // ------------------------------------------------------------------ bagsakan vendor dashboard
+  async function pageVendor(page) {
+    const d = await api("/api/vendor/dashboard");
+    const mk = d.market;
+    const subTable = (rows, empty) => rows.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Commodity</th><th class="n">Reported</th><th class="n">Range</th><th>Check</th><th>Status</th></tr></thead><tbody>${rows.map((r) => `<tr><td class="small num">${shortDate(r.date)}</td><td><strong>${esc(r.commodity)}</strong>${r.market ? `<div class="muted small">${esc(r.market)}</div>` : ""}</td><td class="n num">${peso(r.price_avg)}</td><td class="n num small">${fmt(r.price_low)}–${fmt(r.price_high)}</td><td>${verdictPill(r.verdict)}</td><td>${statusPill(r.status)}${r.note ? `<div class="small muted">${esc(r.note)}</div>` : ""}</td></tr>`).join("")}</tbody></table></div>` : `<div class="empty small">${empty}</div>`;
+    const pending = d.submissions.filter((r) => r.status === "pending");
+    page.innerHTML = `
+      <div class="page-head"><div><div class="eyebrow">Bagsakan Vendor Dashboard</div><h1>Magandang araw, ${esc(S.user.display_name.split(" ")[0])}</h1><p>Report today's wholesale prices at your market. The system checks each report against the model's expected price, and the market office approves it onto the board.</p></div></div>
+      <section class="kpis">
+        <div class="kpi hero"><span class="eyebrow">My market</span><span class="v" style="font-size:1.25rem">${mk ? esc(mk.name) : "Not assigned"}</span><span class="sub">${mk ? esc(mk.city) : "Ask the market office to assign a market"}</span></div>
+        <div class="kpi"><span class="eyebrow">Pending submissions</span><span class="v">${d.counts.pending}</span><span class="sub">waiting for verification</span></div>
+        <div class="kpi"><span class="eyebrow">Verified prices</span><span class="v">${d.counts.verified}</span><span class="sub">approved at this market</span></div>
+        <div class="kpi"><span class="eyebrow">My price submissions</span><span class="v">${d.counts.submissions}</span><span class="sub">all reports from this account</span></div>
+      </section>
+      <section class="grid g-main">
+        <div class="card"><div class="card-head"><div><h2>Pending submissions</h2><p>Reports waiting for verification</p></div></div>${subTable(pending, "No pending submissions.")}</div>
+        <div class="card"><div class="card-head"><div><h2>Submit new price</h2><p>Enter today's wholesale range at your stall</p></div></div>
+          <form id="vd-form" class="vd-form">
+            <label class="field">Commodity<select class="input" id="vd-c">${commodityOptions(S.sel.c)}</select></label>
+            <label class="field">Low (₱)<input class="input" id="vd-lo" type="number" step="0.25" min="0.25" required></label>
+            <label class="field">Average (₱)<input class="input" id="vd-avg" type="number" step="0.25" min="0.25" required></label>
+            <label class="field">High (₱)<input class="input" id="vd-hi" type="number" step="0.25" min="0.25" required></label>
+            <button class="btn primary" type="submit">Submit price</button>
+          </form>
+          <div id="vd-check" class="note-box" style="margin-top:12px">Enter an average price to see the model's check.</div>
+        </div>
+      </section>
+      <section class="card"><div class="card-head"><div><h2>My price submissions</h2><p>Everything you have reported, newest first</p></div></div>${subTable(d.submissions, "You haven't submitted any prices yet.")}</section>
+      <section class="grid g2">
+        <div class="card"><div class="card-head"><div><h2>Verified prices</h2><p>Approved records at ${mk ? esc(mk.name) : "your market"}</p></div></div>${subTable(d.verified, "No verified prices yet.")}</div>
+        <div class="card"><div class="card-head"><div><h2>Recent price updates</h2><p>Biggest one-day moves at your market, as of ${fmtDate(d.as_of)}</p></div></div><div class="list">${d.updates.length ? d.updates.map((u) => `<div class="list-row"><div class="grow"><div class="t">${esc(u.commodity)}</div><div class="muted small">${peso(u.price)}/${esc(u.unit)}</div></div>${chg(u.chg_1d)}</div>`).join("") : '<div class="empty small">No market data.</div>'}</div></div>
+      </section>`;
+    let timer;
+    const check = () => { clearTimeout(timer); const v = +$("#vd-avg").value; if (!v) return; timer = setTimeout(async () => { try { const r = await api(`/api/reports/validate?commodity_id=${$("#vd-c").value}&price_avg=${v}`); $("#vd-check").innerHTML = `${verdictPill(r.verdict)} Model expects about <strong>${peso(r.expected)}</strong> for ${fmtDate(r.date)}. Your price is ${fmt(Math.abs(r.z), 1)} standard deviations ${r.z > 0 ? "above" : "below"} that.`; } catch (e) { $("#vd-check").textContent = e.message; } }, 250); };
+    $("#vd-avg").oninput = check; $("#vd-c").onchange = check;
+    $("#vd-form").onsubmit = async (e) => { e.preventDefault(); try { const r = await api("/api/reports", { method: "POST", body: { commodity_id: +$("#vd-c").value, price_low: +$("#vd-lo").value, price_avg: +$("#vd-avg").value, price_high: +$("#vd-hi").value } }); toast(`Report submitted (${r.validation.verdict})`); route(); } catch (er) { toast(er.message); } };
+  }
+
+  // ------------------------------------------------------------------ shared helpers (master data, supply, reports)
+  const ROLE_LABEL = { admin: "Market Administrator", supplier: "Bagsakan Vendor", store_owner: "Market Price Monitor" };
+  const isAdmin = () => S.user.role === "admin";
+  const tint = (c, a) => (c.startsWith("#") ? alpha(c, a) : c);
+  const kgTxt = (v) => (v == null ? "–" : fmt(v, 0) + " kg");
+  const monthName = (m) => ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1];
+  const verdictPill = (v) => `<span class="pill ${v === "consistent" ? "good" : v === "unusual" ? "warn" : "bad"}">${v === "consistent" ? "✓" : "!"} ${esc(v)}</span>`;
+  const statusPill = (s) => `<span class="pill ${s === "approved" ? "good" : s === "rejected" ? "bad" : "accent"}">${esc(s)}</span>`;
+  const activeStatus = (s) => (s === "active" ? '<span class="pill good">active</span>' : `<span class="pill">${esc(s)}</span>`);
+  const sevPill = (s) => `<span class="pill ${s === "high" ? "bad" : "warn"}">${esc(s)}</span>`;
+  const todayIso = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+  const addDays = (iso, n) => { const d = new Date(iso + "T00:00:00"); d.setDate(d.getDate() + n); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
+  const rowActions = (html) => `<div class="row-actions">${html}</div>`;
+  // catalog pickers list every commodity and market, including archived, inactive or not-yet-analysed ones
+  const optionsByCategory = (items, sel) => [...new Set(items.map((c) => c.category))].sort().map((cat) => `<optgroup label="${esc(cat)}">${items.filter((c) => c.category === cat).map((c) => `<option value="${c.id}" ${c.id === sel ? "selected" : ""}>${esc(c.name)}${c.status === "archived" ? " (archived)" : ""}</option>`).join("")}</optgroup>`).join("");
+  const mktOptions = (items, sel, allLabel = null) => (allLabel ? `<option value="0">${allLabel}</option>` : "") + items.map((m) => `<option value="${m.id}" ${m.id === sel ? "selected" : ""}>${esc(m.name)}${m.status === "inactive" ? " (inactive)" : ""}</option>`).join("");
+  const catalogCommodities = async () => (await api("/api/catalog/commodities?status=all")).items;
+  const catalogMarkets = async () => (await api("/api/catalog/markets?status=all")).items;
+  function downloadCsv(name, columns, rows) {
+    const cell = (v) => { const s = v == null ? "" : String(v); return /[",\n\r]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
+    const text = [columns.map((c) => cell(c.label)).join(","), ...rows.map((r) => columns.map((c) => cell(r[c.key])).join(","))].join("\r\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["﻿" + text], { type: "text/csv;charset=utf-8" }));
+    a.download = name; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 0);
+  }
+  // print / save as PDF: the browser prints the print-only block (see the print rules in styles.css)
+  function printReport(title, sub, html) {
+    let el = $("#print-area");
+    if (!el) { el = document.createElement("div"); el.id = "print-area"; el.className = "print-area"; el.setAttribute("aria-hidden", "true"); document.body.appendChild(el); }
+    el.innerHTML = `<h1>${esc(title)}</h1><p>${esc(sub)}</p>${html}`;
+    window.print();
+  }
+  const cellTxt = (col, v) => (col.kind === "money" ? (v == null ? "–" : peso(v)) : col.kind === "pct" ? (v == null ? "–" : pctTxt(v, 1)) : col.kind === "int" ? (v == null ? "–" : fmt(v, 0)) : col.kind === "num" ? (v == null ? "–" : fmt(v, 1)) : esc(v ?? "–"));
+  const tableHtml = (columns, rows) => `<table><thead><tr>${columns.map((c) => `<th${c.kind && c.kind !== "text" ? ' class="n"' : ""}>${esc(c.label)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${columns.map((c) => `<td${c.kind && c.kind !== "text" ? ' class="n num"' : ""}>${cellTxt(c, r[c.key])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
+
+  // ------------------------------------------------------------------ commodities (master data)
+  async function pageCommodities(page) {
+    const L = await api("/api/catalog/commodities?status=all");
+    const admin = isAdmin();
+    let q = "", cat = "", status = lsGet("comStatus", "active");
+    const counts = { active: 0, archived: 0 };
+    L.items.forEach((c) => counts[c.status]++);
+    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Master data · commodities</div><h1>Commodities</h1><p>${admin ? "The products on the price board. Register new commodities, edit their details, or archive one: archived items leave the board and new entries, and their price history is kept." : "The products on the price board, with their categories, units and price history. Only the market administrator changes this list."}</p></div>
+      ${admin ? '<div class="toolbar"><button class="btn primary" id="c-add">Add commodity</button></div>' : ""}</div>
+      <section class="kpis">
+        <div class="kpi hero"><span class="eyebrow">Active</span><span class="v">${counts.active}</span><span class="sub">${counts.archived} archived</span></div>
+        <div class="kpi"><span class="eyebrow">In analytics</span><span class="v">${L.items.filter((c) => c.in_analytics).length}</span><span class="sub">with full price history</span></div>
+        <div class="kpi"><span class="eyebrow">Categories</span><span class="v">${L.categories.length}</span><span class="sub">commodity groups</span></div>
+        <div class="kpi"><span class="eyebrow">Units</span><span class="v">${L.units.length}</span><span class="sub">${esc(L.units.join(", "))}</span></div>
+      </section>
+      <div id="c-form-slot"></div>
+      <section class="card"><div class="card-head"><div class="toolbar"><input class="input" id="c-q" placeholder="Search name, code or category" aria-label="Search commodities"><select class="input" id="c-cat" aria-label="Category"><option value="">All categories</option>${L.categories.map((x) => `<option>${esc(x)}</option>`).join("")}</select></div>
+        ${rangeSeg("c-status", status, [["active", "Active"], ["archived", "Archived"], ["all", "All"]])}</div>
+        <div class="table-wrap"><table><thead><tr><th>Commodity</th><th>Category</th><th>Unit</th><th class="n">Latest average</th><th>Analytics</th><th>Status</th><th></th></tr></thead><tbody id="c-body"></tbody></table></div></section>`;
+    const rows = () => {
+      const items = L.items.filter((c) => (status === "all" || c.status === status) && (!cat || c.category === cat)
+        && (!q || `${c.name} ${c.code} ${c.category}`.toLowerCase().includes(q.toLowerCase())));
+      $("#c-body").innerHTML = items.length ? items.map((c) => `<tr><td><strong>${esc(c.name)}</strong><div class="muted small mono">${esc(c.code)}</div></td><td>${esc(c.category)}</td><td>${esc(c.unit)}</td>
+        <td class="n num">${c.price == null ? '<span class="muted">no prices yet</span>' : peso(c.price) + `<div class="muted small">${shortDate(c.last_date)} · ${c.markets} markets</div>`}</td>
+        <td>${c.in_analytics ? '<span class="pill good">in analytics</span>' : '<span class="pill">no history yet</span>'}</td><td>${activeStatus(c.status)}</td>
+        <td class="n">${rowActions(`<button class="btn sm" data-view="${c.id}">View</button>${admin ? `<button class="btn sm" data-edit="${c.id}">Edit</button><button class="btn sm" data-arch="${c.id}">${c.status === "active" ? "Archive" : "Restore"}</button>` : ""}`)}</td></tr>`).join("")
+        : '<tr><td colspan="7" class="empty">No commodities match these filters.</td></tr>';
+      $$("[data-view]", page).forEach((b) => (b.onclick = () => { S.sel.c = +b.dataset.view; lsSet("selC", S.sel.c); go("commodity"); }));
+      $$("[data-edit]", page).forEach((b) => (b.onclick = () => openForm(L.items.find((c) => c.id === +b.dataset.edit))));
+      $$("[data-arch]", page).forEach((b) => (b.onclick = async () => {
+        const c = L.items.find((x) => x.id === +b.dataset.arch), next = c.status === "active" ? "archived" : "active";
+        try { await api(`/api/catalog/commodities/${c.id}`, { method: "PUT", body: { status: next } }); toast(next === "archived" ? `${c.name} archived. Its history is kept.` : `${c.name} restored`); route(); } catch (e) { toast(e.message); }
+      }));
+    };
+    const openForm = (c) => {
+      const slot = $("#c-form-slot");
+      slot.innerHTML = `<section class="card"><div class="card-head"><h2>${c ? "Edit " + esc(c.name) : "Add commodity"}</h2></div><form id="c-form" class="form-grid">
+        <label class="field">Commodity name<input id="cf-name" required maxlength="80" value="${esc(c ? c.name : "")}"></label>
+        <label class="field">Category<input id="cf-cat" list="cf-cats" required maxlength="60" value="${esc(c ? c.category : "")}"><datalist id="cf-cats">${L.categories.map((x) => `<option value="${esc(x)}">`).join("")}</datalist></label>
+        <label class="field">Commodity code<input id="cf-code" maxlength="12" placeholder="${c ? "" : "auto, e.g. TOM"}" value="${esc(c ? c.code : "")}" ${c ? "" : ""}></label>
+        <label class="field">Unit<select id="cf-unit">${L.units.map((u) => `<option ${c && c.unit === u ? "selected" : ""}>${u}</option>`).join("")}</select></label>
+        <label class="field">Status<select id="cf-status"><option value="active" ${!c || c.status === "active" ? "selected" : ""}>Active</option><option value="archived" ${c && c.status === "archived" ? "selected" : ""}>Archived</option></select></label>
+        <label class="field" style="grid-column:1/-1">Description<input id="cf-desc" maxlength="300" placeholder="e.g. Fresh tomato, sold by the kilo" value="${esc(c ? c.description : "")}"></label>
+        <div class="form-actions" style="grid-column:1/-1"><button class="btn primary" type="submit">${c ? "Save changes" : "Add commodity"}</button><button class="btn" type="button" id="cf-cancel">Cancel</button></div></form></section>`;
+      $("#cf-cancel").onclick = () => (slot.innerHTML = "");
+      $("#c-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const body = { name: $("#cf-name").value, category: $("#cf-cat").value, code: $("#cf-code").value, unit: $("#cf-unit").value, status: $("#cf-status").value, description: $("#cf-desc").value };
+        try { await api(c ? `/api/catalog/commodities/${c.id}` : "/api/catalog/commodities", { method: c ? "PUT" : "POST", body }); toast(c ? "Commodity saved" : "Commodity added. It appears in analytics once its price history is loaded."); route(); }
+        catch (err) { toast(err.message); }
+      };
+      $("#cf-name").focus();
+    };
+    if ($("#c-add")) $("#c-add").onclick = () => openForm(null);
+    $("#c-q").oninput = (e) => { q = e.target.value.trim(); rows(); };
+    $("#c-cat").onchange = (e) => { cat = e.target.value; rows(); };
+    bindSeg("c-status", (v) => { status = v; lsSet("comStatus", v); rows(); });
+    rows();
+  }
+
+  // ------------------------------------------------------------------ commodity details + price history
   async function pageCommodity(page) {
-    const d = await api(`/api/commodity/${S.sel.c}`);
-    const c = d.commodity, st = d.stats;
-    let range = lsGet("comRange", "365");
-    const codes = Object.keys(d.series);
+    const id = S.sel.c;
+    const [info, hist, list] = await Promise.all([api(`/api/catalog/commodities/${id}`), api(`/api/catalog/commodities/${id}/history?days=30`), catalogCommodities()]);
+    const c = info.commodity;
+    const analytic = info.in_analytics ? await api(`/api/commodity/${id}`) : null;
+    const canForecast = S.user.role !== "supplier";
+    let range = lsGet("comRange", "365"), histDays = 30, histMarket = 0;
+    const codes = analytic ? Object.keys(analytic.series) : [];
     const colors = SERIES();
     const hidden = new Set();
-    const canForecast = S.user.role !== "supplier";
-    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">${esc(c.category)} · per ${c.unit}</div><h1>${esc(c.name)}</h1><p>Cheapest today at <strong>${esc(st.cheapest_market)}</strong> (${peso(st.cheapest_price)}). Best months to buy: <strong>${d.best_months.map((m) => monthName(m)).join(", ")}</strong>.</p></div>
-      <div class="toolbar"><select class="input" id="c-sel" aria-label="Commodity">${commodityOptions(c.id)}</select><button class="btn" id="c-watch">Watch price</button></div></div>
-      <section class="kpis">
+    const st = analytic && analytic.stats;
+    const head = analytic
+      ? `Cheapest today at <strong>${esc(st.cheapest_market)}</strong> (${peso(st.cheapest_price)}). Best months to buy: <strong>${analytic.best_months.map((m) => monthName(m)).join(", ")}</strong>.`
+      : "This commodity has no full price history in the dataset yet, so forecasts, comparisons and the price board don't include it. Recorded prices appear in the history below.";
+    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">${esc(c.category)} · per ${esc(c.unit)} · ${esc(c.status)}</div><h1>${esc(c.name)}</h1><p>${head}</p></div>
+      <div class="toolbar"><select class="input" id="c-sel" aria-label="Commodity">${optionsByCategory(list, id)}</select>${analytic ? `<button class="btn" id="c-watch">Watch price</button>` : ""}${isAdmin() ? '<button class="btn" id="c-edit">Edit details</button>' : ""}</div></div>
+      <section class="card"><div class="card-head"><h2>Details</h2></div><dl class="kv">
+        <dt>Commodity code</dt><dd class="mono">${esc(c.code)}</dd><dt>Category</dt><dd>${esc(c.category)}</dd><dt>Unit</dt><dd>${esc(c.unit)}</dd>
+        <dt>Status</dt><dd>${activeStatus(c.status)}</dd><dt>Description</dt><dd>${c.description ? esc(c.description) : '<span class="muted">Not yet written</span>'}</dd>
+        <dt>Latest recorded date</dt><dd>${info.as_of ? fmtDate(info.as_of) : '<span class="muted">No prices yet</span>'}</dd>
+        <dt>Analytics</dt><dd>${info.in_analytics ? '<span class="pill good">in analytics</span>' : '<span class="pill">no full history yet</span>'}</dd></dl></section>
+      ${analytic ? `<section class="kpis">
         <div class="kpi hero"><span class="eyebrow">National average</span><span class="v">${peso(st.price)}</span><span class="sub"><span>7d ${chg(st.chg_7d)}</span><span>30d ${chg(st.chg_30d)}</span></span></div>
         <div class="kpi"><span class="eyebrow">Year on year</span><span class="v">${chg(st.chg_yoy)}</span><span class="sub">vs same day last year</span></div>
         <div class="kpi"><span class="eyebrow">52-week range</span><span class="v" style="font-size:1.15rem">${peso(st.low_52w, 0)} – ${peso(st.high_52w, 0)}</span><span class="sub">low – high</span></div>
         <div class="kpi"><span class="eyebrow">Volatility</span><span class="v">${fmt(st.volatility, 1)}%</span><span class="sub">annualised, last 90 days</span></div>
         <div class="kpi"><span class="eyebrow">Typhoon impact</span><span class="v">+${fmt(st.typhoon_impact_per_signal, 1)}%</span><span class="sub">per signal level, measured in data</span></div>
-        <div class="kpi"><span class="eyebrow">Palengke markup</span><span class="v">${pctTxt(st.retail_markup, 0)}</span><span class="sub">retail over wholesale today</span></div>
-      </section>
+        <div class="kpi"><span class="eyebrow">Retail over wholesale</span><span class="v">${pctTxt(st.retail_markup, 0)}</span><span class="sub">palengke price today</span></div></section>
       <section class="card"><div class="card-head"><div><h2>Wholesale price by market</h2><p>Daily average price. Click a market to hide or show it.</p></div>${rangeSeg("c-range", range)}</div>
         <div class="chips" id="c-mk" style="margin-bottom:10px"></div><div class="chart tall"><canvas id="c-mk-chart"></canvas></div></section>
       <section class="grid g2">
         <div class="card"><div class="card-head"><div><h2>Seasonality</h2><p>Average % above or below the 2-month trend, by month</p></div></div><div class="chart short"><canvas id="c-season"></canvas></div></div>
         <div class="card"><div class="card-head"><div><h2>Wholesale vs. palengke retail</h2><p>National averages, last 180 days</p></div></div>${legendHtml([["Wholesale", cssVar("--s1")], ["Retail", cssVar("--s2")]])}<div class="chart short"><canvas id="c-retail"></canvas></div></div>
       </section>
-      <section class="card"><div class="card-head"><h2>Markets</h2>${canForecast ? '<p>Best model per market, chosen by 28-day backtest error</p>' : ""}</div><div class="table-wrap"><table><thead><tr><th>Market</th><th class="n">Price</th><th class="n">7d</th><th class="n">vs national</th>${canForecast ? '<th>Best model</th><th class="n">Next 2 weeks</th><th></th>' : ""}</tr></thead><tbody>
-        ${d.markets.map((m) => `<tr><td><strong>${esc(m.name)}</strong></td><td class="n num">${peso(m.price)}</td><td class="n">${chg(m.chg_7d)}</td><td class="n">${chg(m.vs_national)}</td>${canForecast ? `<td><span class="pill">${m.best_model}</span> <span class="muted small">${fmt(m.best_mape, 1)}% MAPE</span></td><td class="n">${chg(m.forecast_14d)}</td><td class="n"><button class="btn sm" data-fm="${m.market_id}">Forecast</button></td>` : ""}</tr>`).join("")}</tbody></table></div></section>
-      ${d.reports.length ? `<section class="card"><div class="card-head"><h2>Recent vendor reports</h2></div><div class="table-wrap"><table><thead><tr><th>Date</th><th>Market</th><th class="n">Reported</th><th class="n">Expected</th><th>Check</th><th>Status</th></tr></thead><tbody>${d.reports.map((r) => `<tr><td>${shortDate(r.date)}</td><td>${r.market_code}</td><td class="n num">${peso(r.price_avg)}</td><td class="n num">${peso(r.expected_price)}</td><td>${verdictPill(r.verdict)}</td><td>${statusPill(r.status)}</td></tr>`).join("")}</tbody></table></div></section>` : ""}`;
+      <section class="card"><div class="card-head"><h2>Markets</h2>${canForecast ? "<p>Best model per market, chosen by 28-day backtest error</p>" : ""}</div><div class="table-wrap"><table><thead><tr><th>Market</th><th class="n">Price</th><th class="n">7d</th><th class="n">vs national</th>${canForecast ? '<th>Best model</th><th class="n">Next 2 weeks</th><th></th>' : ""}</tr></thead><tbody>
+        ${analytic.markets.map((m) => `<tr><td><strong>${esc(m.name)}</strong></td><td class="n num">${peso(m.price)}</td><td class="n">${chg(m.chg_7d)}</td><td class="n">${chg(m.vs_national)}</td>${canForecast ? `<td><span class="pill">${m.best_model}</span> <span class="muted small">${fmt(m.best_mape, 1)}% MAPE</span></td><td class="n">${chg(m.forecast_14d)}</td><td class="n"><button class="btn sm" data-fm="${m.market_id}">Forecast</button></td>` : ""}</tr>`).join("")}</tbody></table></div></section>` : ""}
+      <section class="card"><div class="card-head"><div><h2>Price history by market</h2><p id="h-sub"></p></div><div class="toolbar">
+        <select class="input" id="h-m" aria-label="Market">${mktOptions(hist.markets, 0, "All markets")}</select>${rangeSeg("h-days", "30", [["7", "7 days"], ["30", "30 days"], ["90", "90 days"]])}
+        <button class="btn" id="h-csv">Export CSV</button></div></div>
+        <div class="table-wrap" id="h-wrap"></div></section>`;
     $("#c-sel").onchange = (e) => { S.sel.c = +e.target.value; lsSet("selC", S.sel.c); route(); };
-    $("#c-watch").onclick = () => { S.prefill = { c: c.id, m: d.markets[0].market_id, price: st.price }; go("watchlist"); };
+    if ($("#c-edit")) $("#c-edit").onclick = () => { go("commodities"); };
+    if ($("#c-watch")) $("#c-watch").onclick = () => { S.prefill = { c: c.id, m: analytic.markets[0].market_id, price: st.price }; go("watchlist"); };
     $$("[data-fm]", page).forEach((b) => (b.onclick = () => { S.sel.m = +b.dataset.fm; lsSet("selM", S.sel.m); go("forecast"); }));
+    const renderHistory = (h) => {
+      const ms = h.markets.filter((m) => !histMarket || m.id === histMarket);
+      $("#h-sub").textContent = h.as_of ? `Last ${histDays} days up to ${fmtDate(h.as_of)} · PHP per ${c.unit}` : "No prices recorded yet";
+      const rows = h.rows.slice(0, histDays);
+      $("#h-wrap").innerHTML = rows.length ? `<table><thead><tr><th>Date</th>${ms.map((m) => `<th class="n">${esc(m.code)}</th>`).join("")}</tr></thead><tbody>
+        ${rows.map((r) => `<tr><td class="small num" style="white-space:nowrap">${r.date}</td>${ms.map((m) => `<td class="n num">${r.prices[m.id] ? fmt(r.prices[m.id].avg) : '<span class="muted">–</span>'}</td>`).join("")}</tr>`).join("")}</tbody></table>`
+        : '<div class="empty">No recorded prices for this commodity yet.</div>';
+      $("#h-csv").onclick = () => downloadCsv(`${c.code}-price-history.csv`, [{ key: "date", label: "Date" }, ...ms.map((m) => ({ key: m.code, label: m.code + " (PHP)" }))],
+        rows.map((r) => ({ date: r.date, ...Object.fromEntries(ms.map((m) => [m.code, r.prices[m.id] ? r.prices[m.id].avg : ""])) })));
+    };
+    renderHistory(hist);
+    $("#h-m").onchange = (e) => { histMarket = +e.target.value; renderHistory(hist); };
+    bindSeg("h-days", async (v) => { histDays = +v; const h = await api(`/api/catalog/commodities/${id}/history?days=${v}`); hist.rows = h.rows; hist.markets = h.markets; hist.as_of = h.as_of; renderHistory(hist); });
+    if (!analytic) return;
     let chart;
     const draw = () => {
       chart && chart.destroy(); S.charts = S.charts.filter((x) => x !== chart);
       const n = +range;
-      chart = mkChart($("#c-mk-chart"), { type: "line", data: { labels: d.dates.slice(-n), datasets: codes.filter((k) => !hidden.has(k)).map((k) => line(k, d.series[k].slice(-n), colors[codes.indexOf(k)], { borderWidth: 1.6 })) }, options: baseOptions() });
+      chart = mkChart($("#c-mk-chart"), { type: "line", data: { labels: analytic.dates.slice(-n), datasets: codes.filter((k) => !hidden.has(k)).map((k) => line(k, analytic.series[k].slice(-n), colors[codes.indexOf(k)], { borderWidth: 1.6 })) }, options: baseOptions() });
     };
     const chips = () => { $("#c-mk").innerHTML = codes.map((k, i) => `<button class="chip ${hidden.has(k) ? "" : "on"}" data-k="${k}"><span class="sw" style="background:${colors[i]}"></span>${esc(S.meta.markets.find((m) => m.code === k).name)}</button>`).join(""); $$("#c-mk .chip").forEach((b) => (b.onclick = () => { hidden.has(b.dataset.k) ? hidden.delete(b.dataset.k) : hidden.add(b.dataset.k); chips(); draw(); })); };
     chips(); draw();
     bindSeg("c-range", (v) => { range = v; lsSet("comRange", v); draw(); });
     const so = baseOptions((v) => (v > 0 ? "+" : "") + fmt(v, 0) + "%");
     so.interaction = { mode: "nearest", intersect: true };
-    mkChart($("#c-season"), { type: "bar", data: { labels: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(monthName), datasets: [{ label: "vs trend", data: d.seasonality, backgroundColor: d.seasonality.map((v) => (v < 0 ? cssVar("--div-neg") : cssVar("--div-pos"))), borderRadius: 4, barPercentage: 0.7 }] }, options: { ...so, plugins: { ...so.plugins, tooltip: { ...so.plugins.tooltip, callbacks: { label: (x) => ` ${pctTxt(x.raw)} vs trend` } } } } });
-    mkChart($("#c-retail"), { type: "line", data: { labels: d.dates.slice(-180), datasets: [line("Wholesale", d.national.slice(-180), cssVar("--s1")), line("Retail", d.retail.slice(-180), cssVar("--s2"))] }, options: baseOptions() });
-  }
-  const monthName = (m) => ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][m - 1];
-  const verdictPill = (v) => `<span class="pill ${v === "consistent" ? "good" : v === "unusual" ? "warn" : "bad"}">${v === "consistent" ? "✓" : "!"} ${esc(v)}</span>`;
-  const statusPill = (s) => `<span class="pill ${s === "approved" ? "good" : s === "rejected" ? "bad" : "accent"}">${esc(s)}</span>`;
-
-  // ------------------------------------------------------------------ forecast lab
-  async function pageForecast(page) {
-    const d = await api(`/api/forecast/${S.sel.c}/${S.sel.m}`);
-    const names = ["MA", "LR", "HW", "GBM", "ENS"];
-    const mcol = { MA: cssVar("--s4"), LR: cssVar("--s5"), HW: cssVar("--s3"), GBM: cssVar("--s1"), ENS: cssVar("--s7") };
-    let shown = new Set([d.best]), showBt = true;
-    const rec = d.recommendation;
-    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Forecast Lab · 30 days ahead</div><h1>${esc(d.commodity.name)} at ${esc(d.market.name)}</h1><p>Five models were refit on all data up to ${fmtDate(d.as_of)}. Their accuracy below comes from a 28-day holdout they never saw during fitting.</p></div>
-      <div class="toolbar"><select class="input" id="f-c" aria-label="Commodity">${commodityOptions(S.sel.c)}</select><select class="input" id="f-m" aria-label="Market">${marketOptions(S.sel.m)}</select></div></div>
-      <section class="grid g-main">
-        <div class="card"><div class="card-head"><div><h2>History, backtest and forecast</h2><p>Shaded band: 80% prediction interval of the first selected model. Dashed: what each model predicted for the holdout days.</p></div>
-          <label class="small"><input type="checkbox" id="f-bt" checked> Show backtest</label></div>
-          <div class="chips" id="f-models" style="margin-bottom:10px"></div><div class="chart tall"><canvas id="f-chart"></canvas></div></div>
-        <div class="grid" style="align-content:start">
-          <div class="rec ${rec.action === "BUY NOW" ? "buy" : rec.action === "WAIT" ? "wait" : "hold"}"><span class="eyebrow">Recommendation · ${esc(d.labels[d.best])}</span><span class="action">${rec.action}</span><span>${esc(rec.reason)}</span>
-            <span class="small muted">Today ${peso(d.price)} · lowest expected ${peso(rec.cheapest_price)} on ${fmtDate(rec.cheapest_date)}</span></div>
-          <div class="card"><h3>Best model for this series</h3><p class="muted small" style="margin:4px 0 10px">Lowest holdout error wins. The naive baseline ("price stays the same") scored ${fmt(d.naive_mape, 2)}% MAPE.</p>
-            <dl class="kv"><dt>Model</dt><dd>${esc(d.labels[d.best])}</dd><dt>Holdout MAPE</dt><dd>${fmt(d.models[d.best].mape)}%</dd><dt>Interval coverage</dt><dd>${fmt(d.models[d.best].coverage, 0)}%</dd>
-            <dt>Ensemble weights</dt><dd>${Object.entries(d.weights).filter(([, w]) => w > 0).map(([k, w]) => `${k} ${fmt(w * 100, 0)}%`).join(" · ")}</dd>
-            <dt>Holt-Winters α β γ φ</dt><dd>${[d.hw_params.alpha, d.hw_params.beta, d.hw_params.gamma, d.hw_params.phi].map((v) => fmt(v, 2)).join(" ")}</dd></dl></div>
-        </div>
-      </section>
-      <section class="card"><div class="card-head"><h2>Model comparison</h2><p>28-day holdout, ${fmtDate(d.backtest_dates[0])} – ${fmtDate(d.backtest_dates[d.backtest_dates.length - 1])}</p></div>
-        <div class="table-wrap"><table><thead><tr><th>Model</th><th class="n">MAPE</th><th class="n">MAE</th><th class="n">RMSE</th><th class="n">80% interval coverage</th><th class="n">vs naive</th><th class="n">Day 7</th><th class="n">Day 30</th></tr></thead><tbody>
-        ${names.map((k) => { const m = d.models[k]; return `<tr><td><span class="sw" style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${mcol[k]};margin-right:6px"></span><strong>${esc(d.labels[k])}</strong> ${k === d.best ? '<span class="pill good">best</span>' : ""}</td><td class="n num">${fmt(m.mape)}%</td><td class="n num">${peso(m.mae)}</td><td class="n num">${peso(m.rmse)}</td><td class="n num">${fmt(m.coverage, 0)}%</td><td class="n">${m.mape < d.naive_mape ? `<span class="pill good">${pctTxt((1 - m.mape / d.naive_mape) * 100, 0)} better</span>` : `<span class="pill bad">${pctTxt((m.mape / d.naive_mape - 1) * 100, 0)} worse</span>`}</td><td class="n num">${peso(m.forecast[6])}</td><td class="n num">${peso(m.forecast[29])}</td></tr>`; }).join("")}</tbody></table></div></section>`;
-    $("#f-c").onchange = (e) => { S.sel.c = +e.target.value; lsSet("selC", S.sel.c); route(); };
-    $("#f-m").onchange = (e) => { S.sel.m = +e.target.value; lsSet("selM", S.sel.m); route(); };
-    $("#f-bt").onchange = (e) => { showBt = e.target.checked; draw(); };
-    const chips = () => { $("#f-models").innerHTML = names.map((k) => `<button class="chip ${shown.has(k) ? "on" : ""}" data-k="${k}"><span class="sw" style="background:${mcol[k]}"></span>${k}${k === d.best ? " ★" : ""}</button>`).join(""); $$("#f-models .chip").forEach((b) => (b.onclick = () => { shown.has(b.dataset.k) ? shown.size > 1 && shown.delete(b.dataset.k) : shown.add(b.dataset.k); chips(); draw(); })); };
-    let chart;
-    const draw = () => {
-      chart && chart.destroy(); S.charts = S.charts.filter((x) => x !== chart);
-      const H = 120, hist = d.history.dates.slice(-H), labels = [...hist, ...d.forecast_dates];
-      const nH = hist.length, nF = d.forecast_dates.length, pad = (n) => Array(n).fill(null);
-      const actual = [...d.history.avg.slice(-H), ...pad(nF)];
-      const ds = [line("Actual", actual, cssVar("--fg"), { borderWidth: 2 })];
-      const order = names.filter((k) => shown.has(k));
-      const first = order[0];
-      const bandCol = mcol[first];
-      const last = d.history.avg[d.history.avg.length - 1];
-      ds.push(line("80% low", [...pad(nH - 1), last, ...d.models[first].lower], bandCol, { borderWidth: 0, noTip: true, pointHoverRadius: 0 }));
-      ds.push(line("80% high", [...pad(nH - 1), last, ...d.models[first].upper], bandCol, { borderWidth: 0, fill: "-1", backgroundColor: alpha(bandCol.startsWith("#") ? bandCol : "#257de0", 0.14), noTip: true, pointHoverRadius: 0 }));
-      for (const k of order) {
-        ds.push(line(`${k} forecast`, [...pad(nH - 1), last, ...d.models[k].forecast], mcol[k], { borderWidth: 2.2 }));
-        if (showBt) {
-          const bt = pad(nH + nF), start = hist.indexOf(d.backtest_dates[0]);
-          if (start >= 0) d.models[k].backtest.forEach((v, i) => (bt[start + i] = v));
-          ds.push(line(`${k} backtest`, bt, mcol[k], { borderWidth: 1.6, borderDash: [5, 4] }));
-        }
-      }
-      const o = baseOptions();
-      chart = mkChart($("#f-chart"), { type: "line", data: { labels, datasets: ds }, options: o, plugins: [todayLine(nH - 1)] });
-    };
-    chips(); draw();
+    mkChart($("#c-season"), { type: "bar", data: { labels: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map(monthName), datasets: [{ label: "vs trend", data: analytic.seasonality, backgroundColor: analytic.seasonality.map((v) => (v < 0 ? cssVar("--div-neg") : cssVar("--div-pos"))), borderRadius: 4, barPercentage: 0.7 }] }, options: { ...so, plugins: { ...so.plugins, tooltip: { ...so.plugins.tooltip, callbacks: { label: (x) => ` ${pctTxt(x.raw)} vs trend` } } } } });
+    mkChart($("#c-retail"), { type: "line", data: { labels: analytic.dates.slice(-180), datasets: [line("Wholesale", analytic.national.slice(-180), cssVar("--s1")), line("Retail", analytic.retail.slice(-180), cssVar("--s2"))] }, options: baseOptions() });
   }
   const todayLine = (idx) => ({ id: "today", afterDatasetsDraw(chart) {
     const x = chart.scales.x.getPixelForValue(idx), { top, bottom } = chart.chartArea, ctx = chart.ctx;
     ctx.save(); ctx.strokeStyle = cssVar("--faint"); ctx.setLineDash([3, 3]); ctx.beginPath(); ctx.moveTo(x, top); ctx.lineTo(x, bottom); ctx.stroke();
     ctx.fillStyle = cssVar("--muted"); ctx.font = "600 11px " + cssVar("--f-body"); ctx.fillText("Today", x + 4, top + 12); ctx.restore(); } });
 
-  // ------------------------------------------------------------------ alerts
-  async function pageAlerts(page) {
-    const [an, ev] = await Promise.all([api("/api/anomalies?days=120"), api("/api/anomalies/evaluation")]);
-    let cause = "all", sev = "all";
-    const causes = Object.keys(an.by_cause);
-    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Anomaly &amp; hoarding detection</div><h1>Price Alerts</h1><p>Daily price jumps that are extreme for that commodity and market (robust z-score against the previous 60 days), and markets that break away from their usual gap to the others. Each alert names its most likely cause.</p></div></div>
+  // ------------------------------------------------------------------ bagsakan markets (master data)
+  async function pageMarkets(page) {
+    const L = await api("/api/catalog/markets?status=all");
+    const admin = isAdmin();
+    let q = "", status = lsGet("mktStatus", "all");
+    const counts = { active: 0, inactive: 0 };
+    L.items.forEach((m) => counts[m.status]++);
+    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Master data · bagsakan markets</div><h1>Bagsakan Markets</h1><p>${admin ? "Register bagsakan markets, edit their information, and activate or deactivate them. An inactive market leaves the board and comparisons, and its vendors can't submit prices." : "The bagsakan markets, their location and their coverage. Only the market administrator changes this list."}</p></div>
+      ${admin ? '<div class="toolbar"><button class="btn primary" id="m-add">Add market</button></div>' : ""}</div>
       <section class="kpis">
-        <div class="kpi hero"><span class="eyebrow">Detector recall</span><span class="v">${fmt(ev.recall, 0)}%</span><span class="sub">${ev.detected} of ${ev.planted} planted anomalies caught</span></div>
-        <div class="kpi"><span class="eyebrow">Precision</span><span class="v">${fmt(ev.precision, 0)}%</span><span class="sub">flags that are planted or explained</span></div>
-        <div class="kpi"><span class="eyebrow">Alerts · 120 days</span><span class="v">${an.total}</span><span class="sub">${causes.map((c) => `${an.by_cause[c]} ${c}`).join(" · ")}</span></div>
-        <div class="kpi"><span class="eyebrow">False alarms · 2 years</span><span class="v">${ev.false_alarms}</span><span class="sub">of ${ev.total_flags} flags, unexplained and not planted</span></div>
-      </section>
-      <section class="card"><div class="card-head"><div><h2>Alert feed</h2><p>Last 120 days, newest first</p></div>
-        <div class="toolbar"><div class="chips" id="a-cause">${["all", ...causes].map((c) => `<button class="chip ${c === "all" ? "on" : ""}" data-v="${c}">${c === "all" ? "All causes" : esc(c)}</button>`).join("")}</div>${rangeSeg("a-sev", "all", [["all", "All"], ["high", "High"], ["medium", "Medium"]])}</div></div>
-        <div class="table-wrap"><table><thead><tr><th>Date</th><th>Commodity</th><th>Market</th><th class="n">Price</th><th class="n">Change</th><th class="n">z</th><th>Detector</th><th>Likely cause</th></tr></thead><tbody id="a-body"></tbody></table></div></section>
-      <section class="card"><div class="card-head"><div><h2>Detector validation</h2><p>The dataset hides ${ev.planted} labelled anomalies (hoarding spikes, oversupply dumps, data-entry errors). The detector never sees the labels.</p></div>
-        <div class="chips">${Object.entries(ev.by_kind).map(([k, v]) => `<span class="pill ${v.detected === v.planted ? "good" : "warn"}">${esc(k.replace(/_/g, " "))}: ${v.detected}/${v.planted}</span>`).join("")}</div></div>
-        <div class="table-wrap"><table><thead><tr><th>Planted episode</th><th>Commodity</th><th>Market</th><th>Dates</th><th class="n">Price shift</th><th>Caught</th></tr></thead><tbody>
-        ${ev.episodes.map((e) => `<tr><td>${esc(e.kind.replace(/_/g, " "))}</td><td>${esc(e.commodity)}</td><td>${e.market}</td><td>${shortDate(e.start)}${e.end !== e.start ? " – " + shortDate(e.end) : ""}</td><td class="n">${chg(e.shift_pct, 0)}</td><td>${e.detected ? '<span class="pill good">✓ detected</span>' : '<span class="pill bad">missed</span>'}</td></tr>`).join("")}</tbody></table></div></section>`;
-    const draw = () => {
-      const rows = an.items.filter((a) => (cause === "all" || a.cause_type === cause) && (sev === "all" || a.severity === sev));
-      $("#a-body").innerHTML = rows.length ? rows.map((a) => `<tr><td class="num small">${a.date}</td><td><strong>${esc(a.commodity)}</strong></td><td>${a.market}</td><td class="n num">${peso(a.price)}</td><td class="n">${chg(a.change_pct)}</td><td class="n num">${fmt(a.z, 1)}</td><td><span class="pill">${esc(a.kind.replace(/_/g, " ").replace("+", " + "))}</span></td><td><span class="pill ${a.severity === "high" ? "bad" : "warn"}">${a.severity}</span> <span class="small">${esc(a.cause)}</span></td></tr>`).join("") : '<tr><td colspan="8" class="empty">No alerts match these filters.</td></tr>';
+        <div class="kpi hero"><span class="eyebrow">Active markets</span><span class="v">${counts.active}</span><span class="sub">${counts.inactive} inactive</span></div>
+        <div class="kpi"><span class="eyebrow">In analytics</span><span class="v">${L.items.filter((m) => m.in_analytics).length}</span><span class="sub">with full price history</span></div>
+        <div class="kpi"><span class="eyebrow">Vendor accounts</span><span class="v">${L.items.reduce((s, m) => s + m.vendors, 0)}</span><span class="sub">assigned to a market</span></div></section>
+      <div id="m-form-slot"></div>
+      <section class="card"><div class="card-head"><div class="toolbar"><input class="input" id="m-q" placeholder="Search name, code, municipality or province" aria-label="Search markets"></div>
+        ${rangeSeg("m-status", status, [["all", "All"], ["active", "Active"], ["inactive", "Inactive"]])}</div>
+        <div class="table-wrap"><table><thead><tr><th>Market</th><th>Location</th><th class="n">Commodities priced</th><th class="n">Vendors</th><th>Analytics</th><th>Status</th><th></th></tr></thead><tbody id="m-body"></tbody></table></div></section>`;
+    const rows = () => {
+      const items = L.items.filter((m) => (status === "all" || m.status === status) && (!q || `${m.name} ${m.code} ${m.municipality} ${m.province}`.toLowerCase().includes(q.toLowerCase())));
+      $("#m-body").innerHTML = items.length ? items.map((m) => `<tr><td><strong><a href="#market" data-open="${m.id}">${esc(m.name)}</a></strong><div class="muted small mono">${esc(m.code)}</div></td>
+        <td class="small">${esc(m.municipality)}, ${esc(m.province)}<div class="muted small">${m.address ? esc(m.address) : "Address not yet encoded"}</div></td>
+        <td class="n num">${m.monitored || "–"}</td><td class="n num">${m.vendors}</td>
+        <td>${m.in_analytics ? '<span class="pill good">in analytics</span>' : '<span class="pill">no history yet</span>'}</td><td>${m.status === "active" ? '<span class="pill good">active</span>' : '<span class="pill">inactive</span>'}</td>
+        <td class="n">${rowActions(`<button class="btn sm" data-open="${m.id}">Details</button>${admin ? `<button class="btn sm" data-edit="${m.id}">Edit</button><button class="btn sm" data-tog="${m.id}">${m.status === "active" ? "Deactivate" : "Activate"}</button>` : ""}`)}</td></tr>`).join("")
+        : '<tr><td colspan="7" class="empty">No markets match these filters.</td></tr>';
+      $$("[data-open]", page).forEach((b) => (b.onclick = (e) => { e.preventDefault(); S.sel.m = +b.dataset.open; lsSet("selM", S.sel.m); go("market"); }));
+      $$("[data-edit]", page).forEach((b) => (b.onclick = () => openForm(L.items.find((m) => m.id === +b.dataset.edit))));
+      $$("[data-tog]", page).forEach((b) => (b.onclick = async () => {
+        const m = L.items.find((x) => x.id === +b.dataset.tog), next = m.status === "active" ? "inactive" : "active";
+        try { await api(`/api/catalog/markets/${m.id}`, { method: "PUT", body: { status: next } }); toast(`${m.name} ${next === "active" ? "activated" : "deactivated"}`); route(); } catch (e) { toast(e.message); }
+      }));
     };
-    draw();
-    $$("#a-cause .chip").forEach((b) => (b.onclick = () => { cause = b.dataset.v; $$("#a-cause .chip").forEach((x) => x.classList.toggle("on", x === b)); draw(); }));
-    bindSeg("a-sev", (v) => { sev = v; draw(); });
+    const openForm = (m) => {
+      $("#m-form-slot").innerHTML = `<section class="card"><div class="card-head"><h2>${m ? "Edit " + esc(m.name) : "Add bagsakan market"}</h2></div><form id="m-form" class="form-grid">
+        <label class="field">Market name<input id="mf-name" required maxlength="120" value="${esc(m ? m.name : "")}"></label>
+        <label class="field">Market code<input id="mf-code" required maxlength="12" value="${esc(m ? m.code : "")}" placeholder="e.g. BLT"></label>
+        <label class="field">Municipality / city<input id="mf-mun" required maxlength="80" value="${esc(m ? m.municipality : "")}"></label>
+        <label class="field">Province<input id="mf-prov" required maxlength="80" value="${esc(m ? m.province : "")}"></label>
+        <label class="field">Status<select id="mf-status"><option value="active" ${!m || m.status === "active" ? "selected" : ""}>Active</option><option value="inactive" ${m && m.status === "inactive" ? "selected" : ""}>Inactive</option></select></label>
+        <label class="field" style="grid-column:1/-1">Complete address<input id="mf-addr" maxlength="240" value="${esc(m ? m.address : "")}" placeholder="Street, barangay, municipality"></label>
+        <div class="form-actions" style="grid-column:1/-1"><button class="btn primary" type="submit">${m ? "Save changes" : "Add market"}</button><button class="btn" type="button" id="mf-cancel">Cancel</button></div></form></section>`;
+      $("#mf-cancel").onclick = () => ($("#m-form-slot").innerHTML = "");
+      $("#m-form").onsubmit = async (e) => {
+        e.preventDefault();
+        const body = { name: $("#mf-name").value, code: $("#mf-code").value, municipality: $("#mf-mun").value, province: $("#mf-prov").value, status: $("#mf-status").value, address: $("#mf-addr").value };
+        try { await api(m ? `/api/catalog/markets/${m.id}` : "/api/catalog/markets", { method: m ? "PUT" : "POST", body }); toast(m ? "Market saved" : "Market added. Its prices appear in analytics once its history is loaded."); route(); }
+        catch (err) { toast(err.message); }
+      };
+      $("#mf-name").focus();
+    };
+    if ($("#m-add")) $("#m-add").onclick = () => openForm(null);
+    $("#m-q") && ($("#m-q").oninput = (e) => { q = e.target.value.trim(); rows(); });
+    bindSeg("m-status", (v) => { status = v; lsSet("mktStatus", v); rows(); });
+    rows();
   }
 
-  // ------------------------------------------------------------------ margins
-  async function pageMargins(page) {
-    const render = (d) => {
-      page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Variance flagging · ${esc("Aling Nena's Sari-Sari Store")}</div><h1>Margin Control</h1><p>Your selling price against today's bagsakan cost at the market you usually buy from. Items below their margin floor are flagged. Suggested prices use the next 14 days of forecast cost plus your target margin.</p></div></div>
-      <section class="kpis">
-        <div class="kpi hero"><span class="eyebrow">Need repricing</span><span class="v">${d.flagged}</span><span class="sub">of ${d.items.length} items below their floor</span></div>
-        <div class="kpi"><span class="eyebrow">Selling below cost</span><span class="v ${d.critical ? "up" : ""}">${d.critical}</span><span class="sub">losing money on every sale</span></div>
-        <div class="kpi"><span class="eyebrow">Average margin</span><span class="v">${fmt(d.avg_margin, 1)}%</span><span class="sub">over wholesale cost</span></div>
-      </section>
-      <section class="card"><div class="table-wrap"><table><thead><tr><th>Item</th><th>Status</th><th class="n">Cost today</th><th class="n">Your price</th><th>Margin vs floor &amp; target</th><th class="n">Cost, next 14d</th><th class="n">Suggested</th><th>Cheaper at</th></tr></thead><tbody>
-        ${d.items.map((it) => { const max = Math.max(it.target_margin_pct * 1.6, 40); const w = Math.max(0, Math.min(100, (it.margin_pct / max) * 100));
-          return `<tr><td><strong>${esc(it.name)}</strong><div class="muted small">from ${it.market} · per ${it.unit}${it.updated_by ? " · repriced by " + esc(it.updated_by) : " · priced " + shortDate(it.updated_at)}</div></td>
-          <td>${it.tier === "critical" ? '<span class="pill bad">▼ below cost</span>' : it.tier === "review" ? '<span class="pill warn">! review</span>' : '<span class="pill good">✓ healthy</span>'}</td>
-          <td class="n num">${peso(it.cost)}</td>
-          <td class="n"><input class="price-input" type="number" step="0.25" min="0.25" value="${it.selling_price}" data-id="${it.id}" aria-label="Selling price for ${esc(it.name)}"></td>
-          <td><div class="small num" style="margin-bottom:4px">${fmt(it.margin_pct, 1)}% <span class="muted">· floor ${it.min_margin_pct}% · target ${it.target_margin_pct}%</span></div><div class="mbar"><div class="fill" style="width:${w}%;background:var(${it.tier === "healthy" ? "--good" : it.tier === "review" ? "--warn" : "--bad"})"></div><div class="tick" style="left:${(it.min_margin_pct / max) * 100}%" title="floor"></div><div class="tick" style="left:${(it.target_margin_pct / max) * 100}%;opacity:.25" title="target"></div></div></td>
-          <td class="n">${chg(it.cost_trend_14d)}</td>
-          <td class="n"><span class="num">${peso(it.suggested_price, 0)}</span> ${it.suggested_price !== it.selling_price ? `<button class="btn sm" data-apply="${it.id}" data-p="${it.suggested_price}">Apply</button>` : ""}</td>
-          <td>${it.cheapest_market !== it.market ? `<span class="small">${it.cheapest_market} ${peso(it.cheapest_cost)}<br><span class="down">save ${peso(it.cost - it.cheapest_cost)}</span></span>` : '<span class="muted small">already cheapest</span>'}</td></tr>`; }).join("")}</tbody></table></div>
-        <p class="small muted" style="margin:12px 0 0">Change a price and press Enter (or leave the field) to save it. Every change is recorded in the audit trail.</p></section>`;
-      const save = async (id, price) => { try { const nd = await api(`/api/margins/${id}`, { method: "PUT", body: { selling_price: price } }); toast(`Saved: new price ${peso(price)}`); render(nd); refreshBell(); } catch (e) { toast(e.message); } };
-      $$(".price-input", page).forEach((inp) => { const orig = inp.value; const commit = () => inp.value !== orig && +inp.value > 0 && save(+inp.dataset.id, +inp.value); inp.onchange = commit; inp.onkeydown = (e) => e.key === "Enter" && inp.blur(); });
-      $$("[data-apply]", page).forEach((b) => (b.onclick = () => save(+b.dataset.apply, +b.dataset.p)));
-    };
-    render(await api("/api/margins"));
-  }
-
-  // ------------------------------------------------------------------ sourcing
-  async function pageSourcing(page) {
-    const d = await api("/api/sourcing");
-    const T = d.transport;
-    const locs = [{ name: d.store.name + " (" + d.store.city + ")", lat: d.store.lat, lon: d.store.lon }, ...d.locations.filter((l) => !d.store.city.includes(l.name.split(" (")[0]))];
-    let loc = 0, mult = 1;
-    const qty = Object.fromEntries(d.store_basket.map((id) => [id, lsGet("qty" + id, S.meta.commodities.find((c) => c.id === id).unit === "tray" ? 5 : 10)]));
-    const hav = (a, b) => { const R = 6371, r = Math.PI / 180, dLa = (b.lat - a.lat) * r, dLo = (b.lon - a.lon) * r; const x = Math.sin(dLa / 2) ** 2 + Math.cos(a.lat * r) * Math.cos(b.lat * r) * Math.sin(dLo / 2) ** 2; return 2 * R * Math.asin(Math.sqrt(x)); };
-    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Landed-cost optimizer</div><h1>Smart Sourcing</h1><p>Which bagsakan should you buy this basket from? Landed cost = wholesale price + per-kg handling + the round-trip cost of the jeep or truck. Far markets can be cheaper per kilo but only pay off for big orders.</p></div></div>
-      <section class="card"><div class="form-grid">
-        <label class="field">Store location<select id="s-loc">${locs.map((l, i) => `<option value="${i}">${esc(l.name)}</option>`).join("")}</select></label>
-        <label class="field">Order size <span class="mono" id="s-mult-v">×1</span><input type="range" id="s-mult" min="1" max="20" value="1" aria-label="Order size multiplier"></label>
-        <div class="note-box">Trip cost ₱${T.truck_cost_per_km}/km round trip · handling ₱${T.per_kg_base}/kg + ₱${T.per_kg_km}/kg/km · road distance ≈ ${T.road_factor}× straight line</div></div></section>
-      <section class="grid g-main">
-        <div class="card"><div class="card-head"><div><h2>Basket cost by market</h2><p id="s-sub"></p></div></div><div class="table-wrap"><table><thead><tr><th>Market</th><th class="n">Road km</th><th class="n">Goods</th><th class="n">Handling</th><th class="n">Trip</th><th class="n">Landed total</th><th class="n">vs nearest</th></tr></thead><tbody id="s-mk"></tbody></table></div>
-          <div id="s-rec" style="margin-top:12px"></div></div>
-        <div class="card"><div class="card-head"><h2>Market map</h2><p>Road distance from your store</p></div><div id="s-map"></div></div>
-      </section>
-      <section class="card"><div class="card-head"><div><h2>Your basket</h2><p>Quantities per trip at order size ×1. Cheapest landed market per item shown if you could split the trip.</p></div></div><div class="table-wrap"><table><thead><tr><th>Item</th><th class="n">Qty</th>${d.markets.map((m) => `<th class="n">${m.code}</th>`).join("")}<th>Best landed</th></tr></thead><tbody id="s-items"></tbody></table></div></section>`;
-    const calc = () => {
-      const store = locs[loc];
-      const rows = d.markets.map((m, j) => {
-        const km = hav(store, m) * T.road_factor;
-        let goods = 0, kg = 0;
-        for (const [id, q] of Object.entries(qty)) { const qq = q * mult; goods += qq * d.prices[id][j]; kg += qq; }
-        const handling = kg * (T.per_kg_base + T.per_kg_km * km), trip = T.truck_cost_per_km * km * 2;
-        return { m, j, km, goods, handling, trip, total: goods + handling + trip, kg };
-      });
-      const nearest = rows.reduce((a, b) => (a.km < b.km ? a : b));
-      const best = rows.reduce((a, b) => (a.total < b.total ? a : b));
-      $("#s-sub").textContent = `${fmt(rows[0].kg, 0)} units per trip · from ${store.name}`;
-      $("#s-mk").innerHTML = [...rows].sort((a, b) => a.total - b.total).map((r) => `<tr><td><strong>${esc(r.m.name)}</strong> ${r === best ? '<span class="pill good">best</span>' : ""}${r === nearest ? ' <span class="pill">nearest</span>' : ""}</td><td class="n num">${fmt(r.km, 0)}</td><td class="n num">${peso(r.goods, 0)}</td><td class="n num">${peso(r.handling, 0)}</td><td class="n num">${peso(r.trip, 0)}</td><td class="n num"><strong>${peso(r.total, 0)}</strong></td><td class="n">${r === nearest ? "–" : `<span class="chg ${r.total < nearest.total ? "down" : "up"}">${r.total < nearest.total ? "save " : "+"}${peso(Math.abs(r.total - nearest.total), 0)}</span>`}</td></tr>`).join("");
-      $("#s-rec").innerHTML = `<div class="rec ${best === nearest ? "hold" : "wait"}"><span class="eyebrow">Recommendation</span><span class="action" style="font-size:1.2rem">Buy at ${esc(best.m.name)}</span><span class="small">${best === nearest ? "Your nearest market is also the cheapest landed option for this order." : `Saves ${peso(nearest.total - best.total, 0)} per trip vs. ${esc(nearest.m.name)} (${fmt(((nearest.total - best.total) / nearest.total) * 100, 1)}%).`}</span></div>`;
-      $("#s-items").innerHTML = Object.entries(qty).map(([id, q]) => {
-        const c = S.meta.commodities.find((x) => x.id === +id);
-        const landed = rows.map((r) => d.prices[id][r.j] + T.per_kg_base + T.per_kg_km * r.km);
-        const bj = landed.indexOf(Math.min(...landed));
-        return `<tr><td>${esc(c.name)}</td><td class="n"><input class="price-input" style="width:64px" type="number" min="0" step="1" value="${q}" data-q="${id}" aria-label="Quantity of ${esc(c.name)}"></td>${d.prices[id].map((p, j) => `<td class="n num"><span class="${j === bj ? "cell-best" : ""}" style="padding:2px 5px">${fmt(p)}</span></td>`).join("")}<td class="small">${d.markets[bj].code} · ${peso(landed[bj])}</td></tr>`;
-      }).join("");
-      $$("[data-q]").forEach((inp) => (inp.onchange = () => { qty[inp.dataset.q] = Math.max(0, +inp.value); lsSet("qty" + inp.dataset.q, qty[inp.dataset.q]); calc(); }));
-      drawMap(store, rows, best);
-    };
-    const drawMap = (store, rows, best) => {
-      // radial map centred on the store: true compass bearing, square-root distance so nearby markets don't pile up
-      const W = 360, H = 360, cx = W / 2, cy = H / 2, Rmax = 140;
-      const maxKm = Math.max(...rows.map((r) => r.km));
-      const pos = (r) => { const dy = r.m.lat - store.lat, dx = (r.m.lon - store.lon) * Math.cos(store.lat * Math.PI / 180); const a = Math.atan2(dy, dx), rad = 18 + Math.sqrt(r.km / maxKm) * (Rmax - 18); return [cx + rad * Math.cos(a), cy - rad * Math.sin(a)]; };
-      const rings = [10, 50, 150, 300].filter((k) => k <= maxKm * 1.1);
-      $("#s-map").innerHTML = `<svg class="map" viewBox="0 0 ${W} ${H}" role="img" aria-label="Markets around the store by bearing and distance">
-        ${rings.map((k) => { const rr = 18 + Math.sqrt(k / maxKm) * (Rmax - 18); return `<circle cx="${cx}" cy="${cy}" r="${rr}" fill="none" stroke="var(--line)" stroke-dasharray="2 4"/><text x="${cx + 3}" y="${cy - rr - 3}" font-size="9" fill="var(--faint)">${k} km</text>`; }).join("")}
-        <text x="${cx}" y="14" text-anchor="middle" font-size="10" font-weight="700" fill="var(--faint)">N</text>
-        ${rows.map((r) => { const [x, y] = pos(r); return `<line x1="${cx}" y1="${cy}" x2="${x}" y2="${y}" stroke="${r === best ? "var(--good)" : "var(--faint)"}" stroke-width="${r === best ? 2.5 : 1}" stroke-dasharray="${r === best ? "" : "3 4"}"/>`; }).join("")}
-        ${(() => { const placed = []; return rows.map((r) => { const [x, y] = pos(r); let left = x < cx; if (placed.some((q) => q.left === left && Math.abs(q.y - y) < 28 && Math.abs(q.x - x) < 90)) left = !left; placed.push({ x, y, left }); return [r, x, y, left]; }); })().map(([r, x, y, left]) => `<circle cx="${x}" cy="${y}" r="${r === best ? 8 : 6}" fill="${r === best ? "var(--good)" : "var(--s1)"}" stroke="var(--surface)" stroke-width="2"/><text x="${left ? x - 10 : x + 10}" y="${y + 4}" text-anchor="${left ? "end" : "start"}" font-size="11" font-weight="600" fill="var(--fg)">${r.m.code}</text><text x="${left ? x - 10 : x + 10}" y="${y + 16}" text-anchor="${left ? "end" : "start"}" font-size="9.5" fill="var(--muted)">${fmt(r.km, 0)} km</text>`).join("")}
-        <rect x="${cx - 7}" y="${cy - 7}" width="14" height="14" rx="3" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/></svg>
-        <p class="small muted" style="margin:8px 0 0">Orange square is your store. Direction is true bearing; distance uses a square-root scale so nearby markets stay readable.</p>`;
-    };
-    $("#s-loc").onchange = (e) => { loc = +e.target.value; calc(); };
-    $("#s-mult").oninput = (e) => { mult = +e.target.value; $("#s-mult-v").textContent = "×" + mult; calc(); };
-    calc();
-  }
-
-  // ------------------------------------------------------------------ simulator
-  async function pageSimulator(page) {
-    const d = await api("/api/sourcing");
-    const sim = d.simulator;
-    const nat = (await api("/api/board")).rows;
-    let typh = 3, diesel = 15, demand = 0, scope = "basket";
-    const demandW = { "Meat & Poultry": 1, Fruits: 0.9, Eggs: 0.8, "Fish & Seafood": 0.7, Spices: 0.5, "Rice & Grains": 0.3, "Lowland Vegetables": 0.4, "Highland Vegetables": 0.4 };
-    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">What-if analysis</div><h1>Scenario Simulator</h1><p>Stress-test your basket. Typhoon effects are measured from the dataset (average peak rise after past storms, per signal level). Fuel effects pass through each category's transport share. Demand shocks use an assumed short-run elasticity of 0.5.</p></div></div>
-      <section class="card"><div class="form-grid">
-        <label class="field">Typhoon signal <span class="mono" id="v-t"></span><input type="range" id="i-t" min="0" max="5" step="1" value="${typh}"></label>
-        <label class="field">Diesel price change <span class="mono" id="v-d"></span><input type="range" id="i-d" min="-20" max="60" step="5" value="${diesel}"></label>
-        <label class="field">Holiday demand surge <span class="mono" id="v-x"></span><input type="range" id="i-x" min="0" max="30" step="5" value="${demand}"></label>
-        <div class="field">Apply to${rangeSeg("i-scope", scope, [["basket", "My basket"], ["all", "All 36"]])}</div></div></section>
-      <section class="kpis" id="sim-kpis"></section>
+  // ------------------------------------------------------------------ market details
+  async function pageMarket(page) {
+    const id = S.sel.m;
+    const d = await api(`/api/markets/${id}`);
+    const m = d.market, an = d.analytics, rec = d.recorded || [];
+    const vendors = d.vendors.map((v) => esc(v.display_name)).join(", ") || "No vendor account assigned";
+    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Bagsakan market · ${esc(m.code)} · ${m.status === "active" ? "active" : "inactive"}</div><h1>${esc(m.name)}</h1><p>${esc(m.municipality)}, ${esc(m.province)}${m.address ? " · " + esc(m.address) : ""}</p></div>
+      <div class="toolbar"><select class="input" id="m-sel" aria-label="Market">${mktOptions(await catalogMarkets(), id)}</select>${an ? '<button class="btn" id="m-cmp">Compare prices</button>' : ""}<button class="btn" id="m-rec">Record arrival</button></div></div>
+      <section class="card"><div class="card-head"><h2>Market information</h2></div><dl class="kv">
+        <dt>Market code</dt><dd class="mono">${esc(m.code)}</dd><dt>Complete address</dt><dd>${m.address ? esc(m.address) : '<span class="muted">Not yet encoded</span>'}</dd>
+        <dt>Municipality</dt><dd>${esc(m.municipality)}</dd><dt>Province</dt><dd>${esc(m.province)}</dd><dt>Status</dt><dd>${m.status === "active" ? '<span class="pill good">active</span>' : '<span class="pill">inactive</span>'}</dd>
+        <dt>Assigned vendors</dt><dd>${vendors}</dd></dl></section>
+      ${an ? `<section class="kpis">
+        <div class="kpi hero"><span class="eyebrow">Monitored commodities</span><span class="v">${an.kpis.monitored}</span><span class="sub">priced here on ${shortDate(an.as_of)}</span></div>
+        <div class="kpi"><span class="eyebrow">Average price (kg items)</span><span class="v">${peso(an.kpis.avg_kg_price)}</span><span class="sub">per kg, across commodities</span></div>
+        <div class="kpi"><span class="eyebrow">Market price index</span><span class="v">${fmt(an.kpis.index, 1)}</span><span class="sub">30-day ${chg(an.kpis.index_30d)}</span></div>
+        <div class="kpi"><span class="eyebrow">Supply arrivals · 30 days</span><span class="v">${kgTxt(an.kpis.arrivals_30d_kg)}</span><span class="sub">market feed</span></div></section>
       <section class="grid g2">
-        <div class="card"><div class="card-head"><h2>Price impact by item</h2></div>${legendHtml([["Typhoon", cssVar("--s1")], ["Fuel", cssVar("--s2")], ["Demand", cssVar("--s3")]])}<div class="chart tall" id="sim-chart-wrap"><canvas id="sim-chart"></canvas></div></div>
-        <div class="card"><div class="card-head"><h2>New prices</h2></div><div class="table-wrap"><table><thead><tr><th>Item</th><th class="n">Today</th><th class="n">Scenario</th><th class="n">Change</th></tr></thead><tbody id="sim-body"></tbody></table></div></div>
-      </section>`;
-    let chart;
-    const calc = () => {
-      $("#v-t").textContent = typh ? `#${typh}` : "none"; $("#v-d").textContent = pctTxt(diesel, 0); $("#v-x").textContent = pctTxt(demand, 0);
-      const ids = scope === "basket" ? d.store_basket : sim.commodities.map((c) => c.id);
-      const rows = ids.map((id) => {
-        const c = sim.commodities.find((x) => x.id === id), b = nat.find((x) => x.id === id);
-        const t = typh * (sim.typhoon_impact[id] || 0), f = diesel * (sim.transport_share[c.category] || 0.08), x = demand * (demandW[c.category] || 0.5) * 0.5;
-        const total = ((1 + t / 100) * (1 + f / 100) * (1 + x / 100) - 1) * 100;
-        return { c, price: b.national, t, f, x, total, newp: b.national * (1 + total / 100) };
-      }).sort((a, b) => b.total - a.total);
-      const avg = rows.reduce((s, r) => s + r.total, 0) / rows.length;
-      const qtyCost = rows.reduce((s, r) => s + r.price * 10, 0), newCost = rows.reduce((s, r) => s + r.newp * 10, 0);
-      $("#sim-kpis").innerHTML = `<div class="kpi hero"><span class="eyebrow">Average price impact</span><span class="v">${pctTxt(avg)}</span><span class="sub">across ${rows.length} items</span></div>
-        <div class="kpi"><span class="eyebrow">Basket cost (10 units each)</span><span class="v">${peso(newCost, 0)}</span><span class="sub">${peso(newCost - qtyCost, 0)} more than today's ${peso(qtyCost, 0)}</span></div>
-        <div class="kpi"><span class="eyebrow">Hardest hit</span><span class="v" style="font-size:1.1rem">${esc(rows[0].c.name)}</span><span class="sub">${chg(rows[0].total)}</span></div>`;
-      $("#sim-body").innerHTML = rows.map((r) => `<tr><td>${esc(r.c.name)}</td><td class="n num">${peso(r.price)}</td><td class="n num"><strong>${peso(r.newp)}</strong></td><td class="n">${chg(r.total)}</td></tr>`).join("");
-      chart && chart.destroy(); S.charts = S.charts.filter((x) => x !== chart);
-      $("#sim-chart-wrap").style.height = Math.max(260, rows.length * 22 + 40) + "px";
-      const o = baseOptions((v) => fmt(v, 0) + "%");
-      o.indexAxis = "y"; o.scales.x.stacked = o.scales.y.stacked = true;
-      o.scales.x.ticks.callback = (v) => fmt(v, 0) + "%"; o.scales.y.ticks.callback = function (v) { return this.getLabelForValue(v); };
-      o.scales.x.grid = { color: cssVar("--line") }; o.scales.y.grid = { display: false };
-      o.interaction = { mode: "index", axis: "y", intersect: false };
-      o.plugins.tooltip.callbacks.label = (c) => ` ${c.dataset.label}: ${pctTxt(c.raw)}`;
-      chart = mkChart($("#sim-chart"), { type: "bar", data: { labels: rows.map((r) => r.c.name), datasets: [["Typhoon", "t", "--s1"], ["Fuel", "f", "--s2"], ["Demand", "x", "--s3"]].map(([l, k, v]) => ({ label: l, data: rows.map((r) => +r[k].toFixed(2)), backgroundColor: cssVar(v), borderColor: cssVar("--surface"), borderWidth: { right: 2 }, borderSkipped: false, barPercentage: 0.7 })) }, options: o });
+        <div class="card"><div class="card-head"><div><h2>Price trends</h2><p>Market price index, base = first 30 days of the dataset (100)</p></div></div><div class="chart short"><canvas id="m-trend"></canvas></div></div>
+        <div class="card"><div class="card-head"><div><h2>Supply arrivals</h2><p>Daily arrivals in kilograms, last 90 days</p></div></div><div class="chart short"><canvas id="m-arrchart"></canvas></div></div>
+      </section>
+      <section class="grid g2">
+        <div class="card"><div class="card-head"><h2>Recent price updates</h2><p>Largest one-day moves at this market</p></div><div class="table-wrap"><table><thead><tr><th>Commodity</th><th class="n">Price</th><th class="n">1-day</th></tr></thead><tbody>
+          ${an.updates.map((u) => `<tr><td><strong>${esc(u.commodity)}</strong> <span class="muted small">per ${esc(u.unit)}</span></td><td class="n num">${peso(u.price)}</td><td class="n">${chg(u.chg_1d)}</td></tr>`).join("")}</tbody></table></div></div>
+        <div class="card"><div class="card-head"><h2>Supply arrivals by commodity</h2><p>Last 30 days, market feed</p></div><div class="table-wrap"><table><thead><tr><th>Commodity</th><th class="n">Arrivals</th></tr></thead><tbody>
+          ${an.arrivals.top.map((t) => `<tr><td>${esc(t.commodity)}</td><td class="n num">${kgTxt(t.kg)}</td></tr>`).join("")}</tbody></table></div></div>
+      </section>
+      <section class="card"><div class="card-head"><div><h2>Commodities at this market</h2><p>Today's average, price changes, and how it compares with the national average</p></div></div><div class="table-wrap"><table><thead><tr><th>Commodity</th><th class="n">Price</th><th class="n">7d</th><th class="n">30d</th><th class="n">vs national</th><th class="n">Arrivals 30d</th><th></th></tr></thead><tbody>
+        ${an.commodities.map((c) => `<tr><td><strong>${esc(c.name)}</strong> <span class="muted small">per ${esc(c.unit)}</span></td><td class="n num">${peso(c.price)}</td><td class="n">${chg(c.chg_7d)}</td><td class="n">${chg(c.chg_30d)}</td><td class="n">${chg(c.vs_national)}</td><td class="n num">${kgTxt(c.arrivals_30d_kg)}</td><td class="n"><button class="btn sm" data-c="${c.id}">Open</button></td></tr>`).join("")}</tbody></table></div></section>`
+      : `<section class="card empty"><h2>No price history yet</h2><p>This market is registered, but the dataset has no full price history for it, so the board, forecasts and comparisons don't include it yet. Load its history with a dataset upload (Dataset page) or wait for its vendor submissions to be verified.</p></section>`}
+      <section class="card"><div class="card-head"><div><h2>Recorded arrivals</h2><p>Entries recorded by staff or vendors in the last 30 days</p></div></div>
+        ${rec.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Commodity</th><th class="n">Quantity</th><th class="n">Kilograms</th><th>Origin</th></tr></thead><tbody>${rec.map((r) => `<tr><td class="small num">${r.arrival_date}</td><td>${esc(r.commodity)}</td><td class="n num">${fmt(r.quantity, 1)} ${esc(r.unit)}</td><td class="n num">${kgTxt(r.quantity_kg)}</td><td class="small">${esc(r.origin || "–")}</td></tr>`).join("")}</tbody></table></div>` : '<div class="empty">No recorded arrivals in the last 30 days.</div>'}</section>`;
+    $("#m-sel").onchange = (e) => { S.sel.m = +e.target.value; lsSet("selM", S.sel.m); route(); };
+    $("#m-rec").onclick = () => { S.prefill = { market: m.id }; go("supply"); };
+    if ($("#m-cmp")) $("#m-cmp").onclick = () => { go("comparison"); };
+    $$("[data-c]", page).forEach((b) => (b.onclick = () => { S.sel.c = +b.dataset.c; lsSet("selC", S.sel.c); go("commodity"); }));
+    if (!an) return;
+    const so = baseOptions((v) => fmt(v, 1));
+    mkChart($("#m-trend"), { type: "line", data: { labels: an.trend.dates, datasets: [line("Index", an.trend.index, cssVar("--s1"), { borderWidth: 2 })] }, options: so });
+    mkChart($("#m-arrchart"), { type: "bar", data: { labels: an.arrivals.dates, datasets: [{ label: "Arrivals (kg)", data: an.arrivals.kg, backgroundColor: cssVar("--s2"), borderRadius: 2, barPercentage: 0.8 }] }, options: baseOptions((v) => fmt(v / 1000, 0) + "t") });
+  }
+
+  // ------------------------------------------------------------------ supply and arrivals
+  const arrivalsQuery = (o) => `/api/arrivals?start=${o.start}&end=${o.end}&market_id=${o.market}&commodity_id=${o.commodity}&granularity=${o.granularity}&source=${o.source}`;
+  async function pageSupply(page) {
+    const asOf = S.meta.as_of, admin = isAdmin(), vendor = S.user.role === "supplier";
+    const [comm, mk] = await Promise.all([catalogCommodities(), catalogMarkets()]);
+    const pre = S.prefill || {};
+    S.prefill = null;
+    let days = +lsGet("supDays", 30), gran = lsGet("supGran", "day"), source = "all", market = vendor ? S.user.market_id : (pre.market || 0), commodity = pre.commodity || 0;
+    let form = null;
+    const load = () => api(arrivalsQuery({ start: addDays(asOf, -(days - 1)), end: asOf, market, commodity, granularity: gran, source }));
+    let d = await load();
+    const colors = SERIES();
+    const sumRow = () => {
+      const s = d.summary;
+      return `<section class="kpis">
+        <div class="kpi hero"><span class="eyebrow">Arrivals in period</span><span class="v">${kgTxt(s.total_kg)}</span><span class="sub">${shortDate(d.start)} – ${shortDate(d.end)}</span></div>
+        <div class="kpi"><span class="eyebrow">Average per day</span><span class="v">${kgTxt(s.avg_daily_kg)}</span><span class="sub">${d.days} days</span></div>
+        <div class="kpi"><span class="eyebrow">vs previous period</span><span class="v">${chg(s.change_pct)}</span><span class="sub">${kgTxt(s.prev_kg)} before</span></div>
+        <div class="kpi"><span class="eyebrow">Recorded entries</span><span class="v">${s.records}</span><span class="sub">${kgTxt(s.recorded_kg)} recorded · ${kgTxt(s.feed_kg)} market feed</span></div></section>`;
     };
-    $("#i-t").oninput = (e) => { typh = +e.target.value; calc(); };
-    $("#i-d").oninput = (e) => { diesel = +e.target.value; calc(); };
-    $("#i-x").oninput = (e) => { demand = +e.target.value; calc(); };
-    bindSeg("i-scope", (v) => { scope = v; calc(); });
-    calc();
+    const canEdit = (r) => admin || S.user.role === "store_owner" || (vendor && r.market_id === S.user.market_id);
+    const draw = () => {
+      $("#s-kpis").innerHTML = sumRow();
+      $("#s-recs").innerHTML = d.records.length ? `<div class="table-wrap"><table><thead><tr><th>Date</th><th>Commodity</th><th>Market</th><th class="n">Quantity</th><th class="n">Kilograms</th><th>Origin</th><th>Recorded by</th><th></th></tr></thead><tbody>
+        ${d.records.map((r) => `<tr><td class="small num">${r.arrival_date}</td><td><strong>${esc(r.commodity)}</strong></td><td>${esc(r.market)}</td><td class="n num">${fmt(r.quantity, 1)} ${esc(r.unit)}</td><td class="n num">${kgTxt(r.quantity_kg)}</td><td class="small">${esc(r.origin || "–")}</td><td class="small">${esc(r.recorded_by_name || "–")}</td><td class="n">${canEdit(r) ? `<button class="btn sm" data-ea="${r.id}">Edit</button>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+        : '<div class="empty">No recorded arrivals in this period. The market feed still counts toward the totals and charts above.</div>';
+      $$("[data-ea]", page).forEach((b) => (b.onclick = () => openForm(d.records.find((r) => r.id === +b.dataset.ea))));
+      S.charts.forEach((c) => c.canvas && c.canvas.id.startsWith("sup-") && c.destroy());
+      S.charts = S.charts.filter((c) => !(c.canvas && c.canvas.id.startsWith("sup-")));
+      const tonsOpts = baseOptions((v) => fmt(v / 1000, 1) + " t");
+      const labels = d.series.labels.map((l) => (gran === "month" ? l.slice(0, 7) : l));
+      const groups = Object.keys(d.series.by_commodity);
+      mkChart($("#sup-bars"), { type: "bar", data: { labels, datasets: groups.map((g, i) => ({ label: g, data: d.series.by_commodity[g], backgroundColor: g === "Other" ? cssVar("--faint") : colors[i % colors.length], borderRadius: 2, barPercentage: 0.85, categoryPercentage: 0.9, stack: "s" })) },
+        options: { ...tonsOpts, plugins: { ...tonsOpts.plugins, legend: { display: false } }, scales: { x: { ...tonsOpts.scales.x, stacked: true }, y: { ...tonsOpts.scales.y, stacked: true } } } });
+      const top = d.by_commodity.slice(0, 12);
+      mkChart($("#sup-top"), { type: "bar", data: { labels: top.map((r) => r.name), datasets: [{ label: "Arrivals (kg)", data: top.map((r) => r.kg), backgroundColor: cssVar("--s1"), borderRadius: 3, barPercentage: 0.7 }] },
+        options: { ...baseOptions((v) => fmt(v / 1000, 1) + " t"), indexAxis: "y", plugins: { ...baseOptions().plugins, tooltip: { ...baseOptions().plugins.tooltip, callbacks: { label: (c) => ` ${fmt(c.raw, 0)} kg` } } }, scales: { x: { grid: { color: cssVar("--line") }, ticks: { callback: (v) => fmt(v / 1000, 0) + " t", color: cssVar("--muted") } }, y: { grid: { display: false }, ticks: { color: cssVar("--fg") } } } } });
+    };
+    const openForm = (r) => {
+      form = r || null;
+      const slot = $("#s-form");
+      slot.innerHTML = `<section class="card"><div class="card-head"><h2>${r ? "Correct arrival record" : "Record new arrival"}</h2></div><form id="s-f" class="form-grid">
+        <label class="field">Commodity<select id="sf-c" required>${optionsByCategory(comm.filter((c) => c.status === "active" || (r && c.id === r.commodity_id)), r ? r.commodity_id : commodity)}</select></label>
+        <label class="field">Bagsakan market<select id="sf-m" required ${vendor ? "disabled" : ""}>${mktOptions(mk.filter((m) => m.status === "active" || (r && m.id === r.market_id)), r ? r.market_id : (vendor ? S.user.market_id : market))}</select></label>
+        <label class="field">Arrival date<input id="sf-d" type="date" required max="${todayIso()}" value="${r ? r.arrival_date : asOf}"></label>
+        <label class="field">Quantity<input id="sf-q" type="number" min="0.1" step="0.1" required value="${r ? r.quantity : ""}"></label>
+        <label class="field">Unit<select id="sf-u"><option value="kg">kilogram (kg)</option><option value="sack">sack (50 kg)</option><option value="ton">metric ton (1,000 kg)</option></select></label>
+        <label class="field">Source / origin<input id="sf-o" maxlength="120" placeholder="e.g. Benguet, Nueva Ecija" value="${esc(r ? r.origin : "")}"></label>
+        <div class="form-actions" style="grid-column:1/-1"><button class="btn primary" type="submit">${r ? "Save correction" : "Record arrival"}</button><button class="btn" type="button" id="sf-cancel">Cancel</button></div></form></section>`;
+      $("#sf-u").value = r ? r.unit : "kg";
+      $("#sf-cancel").onclick = () => { slot.innerHTML = ""; form = null; };
+      $("#s-f").onsubmit = async (e) => {
+        e.preventDefault();
+        const body = { commodity_id: +$("#sf-c").value, market_id: +$("#sf-m").value || S.user.market_id, arrival_date: $("#sf-d").value, quantity: +$("#sf-q").value, unit: $("#sf-u").value, origin: $("#sf-o").value };
+        try { await api(r ? `/api/arrivals/${r.id}` : "/api/arrivals", { method: r ? "PUT" : "POST", body }); toast(r ? "Correction saved" : "Arrival recorded"); route(); }
+        catch (err) { toast(err.message); }
+      };
+    };
+    const toolbar = `<div class="toolbar"><select class="input" id="s-m" aria-label="Market" ${vendor ? "disabled" : ""}>${mktOptions(mk, market, "All markets")}</select>
+      <select class="input" id="s-c" aria-label="Commodity"><option value="0">All commodities</option>${optionsByCategory(comm, commodity)}</select></div>`;
+    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Incoming products · bagsakan markets</div><h1>Supply and Arrivals</h1><p>What arrives at each bagsakan, in kilograms. The market feed and recorded arrivals are counted together, and each row keeps its source. ${vendor ? "You can record and correct arrivals for your own market." : ""}</p></div>
+      <div class="toolbar"><button class="btn primary" id="s-new">Record arrival</button><button class="btn" id="s-csv">Export CSV</button></div></div>
+      <section class="card"><div class="card-head">${toolbar}<div class="toolbar">${rangeSeg("s-days", String(days), [["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["365", "1 year"]])}${rangeSeg("s-gran", gran, [["day", "Daily"], ["week", "Weekly"], ["month", "Monthly"]])}${rangeSeg("s-src", source, [["all", "All"], ["feed", "Market feed"], ["recorded", "Recorded"]])}</div></div></section>
+      <div id="s-form"></div><div id="s-kpis"></div>
+      <section class="grid g2"><div class="card"><div class="card-head"><div><h2>Supply volume</h2><p>Stacked by commodity (top five), ${gran === "day" ? "per day" : gran === "week" ? "per week" : "per month"}</p></div></div><div class="chart tall"><canvas id="sup-bars"></canvas></div></div>
+        <div class="card"><div class="card-head"><div><h2>Supply per commodity</h2><p>Largest twelve in the period</p></div></div><div class="chart tall"><canvas id="sup-top"></canvas></div></div></section>
+      <section class="card"><div class="card-head"><div><h2>Arrival history</h2><p>Recorded entries in the period, newest first</p></div></div><div id="s-recs"></div></section>`;
+    draw();
+    $("#s-new").onclick = () => openForm(null);
+    $("#s-csv").onclick = () => downloadCsv(`arrivals-${d.start}-${d.end}.csv`, [{ key: "arrival_date", label: "Date" }, { key: "commodity", label: "Commodity" }, { key: "market", label: "Market" }, { key: "quantity", label: "Quantity" }, { key: "unit", label: "Unit" }, { key: "quantity_kg", label: "Kilograms" }, { key: "origin", label: "Origin" }], d.records);
+    $("#s-m").onchange = async (e) => { market = +e.target.value; d = await load(); draw(); };
+    $("#s-c").onchange = async (e) => { commodity = +e.target.value; d = await load(); draw(); };
+    bindSeg("s-days", async (v) => { days = +v; lsSet("supDays", days); d = await load(); draw(); });
+    bindSeg("s-gran", async (v) => { gran = v; lsSet("supGran", v); d = await load(); draw(); });
+    bindSeg("s-src", async (v) => { source = v; d = await load(); draw(); });
+    if (pre.market || pre.commodity) openForm(null);
+  }
+
+  // ------------------------------------------------------------------ price forecasting
+  async function pageForecast(page) {
+    const d = await api(`/api/forecast/${S.sel.c}/${S.sel.m}`);
+    const names = ["MA", "LR", "HW", "GBM", "ENS"];
+    const mcol = { MA: cssVar("--s4"), LR: cssVar("--s5"), HW: cssVar("--s3"), GBM: cssVar("--s1"), ENS: cssVar("--s7") };
+    let model = lsGet("fcModel", "best"), period = +lsGet("fcPeriod", 30), showBt = true;
+    const key = () => (model === "best" ? d.best : model);
+    const H = 120;
+    const draw = () => {
+      const k = key(), m = d.models[k], n = period;
+      const hist = d.history.dates.slice(-H), labels = [...hist, ...d.forecast_dates.slice(0, n)];
+      const nH = hist.length, pad = (x) => Array(x).fill(null);
+      const last = d.history.avg[d.history.avg.length - 1];
+      const ds = [line("Actual", [...d.history.avg.slice(-H), ...pad(n)], cssVar("--fg"), { borderWidth: 2 })];
+      ds.push(line("80% low", [...pad(nH - 1), last, ...m.lower.slice(0, n)], mcol[k], { borderWidth: 0, noTip: true, pointHoverRadius: 0 }));
+      ds.push(line("80% high", [...pad(nH - 1), last, ...m.upper.slice(0, n)], mcol[k], { borderWidth: 0, fill: "-1", backgroundColor: alpha(mcol[k].startsWith("#") ? mcol[k] : "#257de0", 0.14), noTip: true, pointHoverRadius: 0 }));
+      ds.push(line(`${d.labels[k]} forecast`, [...pad(nH - 1), last, ...m.forecast.slice(0, n)], mcol[k], { borderWidth: 2.4 }));
+      if (showBt) {
+        const bt = pad(nH + n), start = hist.indexOf(d.backtest_dates[0]);
+        if (start >= 0) m.backtest.forEach((v, i) => { if (start + i < bt.length) bt[start + i] = v; });
+        ds.push(line("Backtest (unseen days)", bt, mcol[k], { borderWidth: 1.6, borderDash: [5, 4] }));
+      }
+      S.charts.forEach((c) => c.canvas && c.canvas.id === "f-chart" && c.destroy()); S.charts = S.charts.filter((c) => !(c.canvas && c.canvas.id === "f-chart"));
+      mkChart($("#f-chart"), { type: "line", data: { labels, datasets: ds }, options: baseOptions(), plugins: [todayLine(nH - 1)] });
+      const avg = m.forecast.slice(0, n).reduce((a, b) => a + b, 0) / n;
+      $("#f-kpis").innerHTML = `<div class="kpi hero"><span class="eyebrow">Forecast average · next ${n} days</span><span class="v">${peso(avg)}</span><span class="sub">today ${peso(d.price)}</span></div>
+        <div class="kpi"><span class="eyebrow">Expected change</span><span class="v">${chg((avg / d.price - 1) * 100)}</span><span class="sub">average over the period vs today</span></div>
+        <div class="kpi"><span class="eyebrow">Holdout error (MAPE)</span><span class="v">${fmt(m.mape, 2)}%</span><span class="sub">${esc(d.labels[k])} · 28 unseen days</span></div>
+        <div class="kpi"><span class="eyebrow">MAE · RMSE</span><span class="v" style="font-size:1.15rem">${peso(m.mae)} · ${peso(m.rmse)}</span><span class="sub">average and root-mean-square error</span></div>`;
+    };
+    const rec = d.recommendation;
+    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Machine learning · price forecasting</div><h1>Price Forecasting</h1><p>Forecast for <strong>${esc(d.commodity.name)}</strong> at <strong>${esc(d.market.name)}</strong>. Models were refit on all data up to ${fmtDate(d.as_of)} and tested on the last 28 days they didn't see.</p></div></div>
+      <section class="card"><form class="form-grid" id="f-form" style="align-items:end">
+        <label class="field">Commodity<select id="f-c">${commodityOptions(S.sel.c)}</select></label>
+        <label class="field">Bagsakan market<select id="f-m">${marketOptions(S.sel.m)}</select></label>
+        <label class="field">Forecasting model<select id="f-model">${[["best", `Best for this series (${d.labels[d.best]})`], ...names.map((k) => [k, d.labels[k]])].map(([v, l]) => `<option value="${v}" ${v === model ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
+        <label class="field">Forecast period<div class="seg" id="f-period">${[7, 14, 30].map((p) => `<button type="button" data-v="${p}" class="${p === period ? "on" : ""}">${p} days</button>`).join("")}</div></label>
+        <button class="btn primary" type="submit">Generate forecast</button></form></section>
+      <section class="kpis" id="f-kpis"></section>
+      <section class="grid g-main">
+        <div class="card"><div class="card-head"><div><h2>Actual vs. forecasted price</h2><p>Shaded: 80% interval of the selected model. Dashed: what the model predicted for the unseen holdout days.</p></div>
+          <label class="small"><input type="checkbox" id="f-bt" checked> Show backtest</label></div><div class="chart tall"><canvas id="f-chart"></canvas></div></div>
+        <div class="grid" style="align-content:start">
+          <div class="rec ${rec.action === "BUY NOW" ? "buy" : rec.action === "WAIT" ? "wait" : "hold"}"><span class="eyebrow">Forecast guidance · not a guarantee</span><span class="action">${rec.action}</span><span>${esc(rec.reason)}</span>
+            <span class="small muted">Lowest expected ${peso(rec.cheapest_price)} on ${fmtDate(rec.cheapest_date)}</span></div>
+          <div class="card"><h3>Model details</h3><dl class="kv" style="margin-top:8px"><dt>Best model</dt><dd>${esc(d.labels[d.best])}</dd><dt>Holdout MAPE</dt><dd>${fmt(d.models[d.best].mape, 2)}%</dd>
+            <dt>Naive baseline</dt><dd>${fmt(d.naive_mape, 2)}% ("price stays the same")</dd><dt>Interval coverage</dt><dd>${fmt(d.models[d.best].coverage, 0)}% (target 80%)</dd>
+            <dt>Ensemble weights</dt><dd>${Object.entries(d.weights).filter(([, w]) => w > 0).map(([k, w]) => `${k} ${fmt(w * 100, 0)}%`).join(" · ")}</dd></dl></div>
+        </div></section>
+      <section class="card"><div class="card-head"><h2>Model evaluation</h2><p>MAE, RMSE and MAPE on the 28-day holdout, ${fmtDate(d.backtest_dates[0])} – ${fmtDate(d.backtest_dates[d.backtest_dates.length - 1])}</p></div>
+        <div class="table-wrap"><table><thead><tr><th>Model</th><th class="n">MAE</th><th class="n">RMSE</th><th class="n">MAPE</th><th class="n">80% coverage</th><th class="n">vs naive</th><th class="n">Day 7</th><th class="n">Day 30</th></tr></thead><tbody>
+        ${names.map((k) => { const m = d.models[k]; return `<tr><td><span class="sw" style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${mcol[k]};margin-right:6px"></span><strong>${esc(d.labels[k])}</strong> ${k === d.best ? '<span class="pill good">best</span>' : ""}</td><td class="n num">${peso(m.mae)}</td><td class="n num">${peso(m.rmse)}</td><td class="n num">${fmt(m.mape, 2)}%</td><td class="n num">${fmt(m.coverage, 0)}%</td><td class="n">${m.mape < d.naive_mape ? `<span class="pill good">${pctTxt((1 - m.mape / d.naive_mape) * 100, 0)} better</span>` : `<span class="pill bad">${pctTxt((m.mape / d.naive_mape - 1) * 100, 0)} worse</span>`}</td><td class="n num">${peso(m.forecast[6])}</td><td class="n num">${peso(m.forecast[29])}</td></tr>`; }).join("")}</tbody></table></div></section>
+      <div class="note-box">Forecasts are estimates from past prices and are not guaranteed. Actual prices can move differently because of weather, typhoons, supply shortfalls, holidays and events the model doesn't see.</div>`;
+    $("#f-c").onchange = (e) => { S.sel.c = +e.target.value; lsSet("selC", S.sel.c); route(); };
+    $("#f-m").onchange = (e) => { S.sel.m = +e.target.value; lsSet("selM", S.sel.m); route(); };
+    $("#f-model").onchange = (e) => { model = e.target.value; lsSet("fcModel", model); draw(); };
+    $("#f-form").onsubmit = (e) => { e.preventDefault(); route(); };
+    bindSeg("f-period", (v) => { period = +v; lsSet("fcPeriod", period); draw(); });
+    $("#f-bt").onchange = (e) => { showBt = e.target.checked; draw(); };
+    draw();
+  }
+
+  // ------------------------------------------------------------------ price alerts
+  async function pageAlerts(page) {
+    const admin = isAdmin();
+    let days = +lsGet("alDays", 30), sev = "all", status = lsGet("alStatus", "open"), type = "all";
+    const [feed, rules, an, ev] = await Promise.all([api(`/api/alerts?days=${days}`), api("/api/alert-rules"), api("/api/anomalies?days=120"), api("/api/anomalies/evaluation")]);
+    const selected = new Set();
+    const active = rules.items.filter((r) => r.active).length;
+    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Monitoring rules · alert history</div><h1>Price Alerts</h1><p>Alerts fire when a price or supply movement crosses a rule's threshold. Each episode is listed once, on the day it started. <strong>Ongoing</strong> means it still holds on the latest day.</p></div></div>
+      <section class="kpis">
+        <div class="kpi hero"><span class="eyebrow">Open alerts</span><span class="v">${feed.summary.open}</span><span class="sub">in the last ${days} days</span></div>
+        <div class="kpi"><span class="eyebrow">High severity</span><span class="v ${feed.summary.high ? "up" : ""}">${feed.summary.high}</span><span class="sub">at least twice the threshold</span></div>
+        <div class="kpi"><span class="eyebrow">Medium severity</span><span class="v">${feed.summary.medium}</span><span class="sub">crossed the threshold</span></div>
+        <div class="kpi"><span class="eyebrow">Rules active</span><span class="v">${active}<span class="muted" style="font-size:1rem"> / ${rules.items.length}</span></span><span class="sub">monitoring rules</span></div></section>
+      <section class="card"><div class="card-head"><div><h2>Monitoring rules</h2><p>${admin ? "Change a threshold or switch a rule off. Rules apply to every market and commodity unless narrowed." : "The market administrator sets these rules. You can see what is being watched."}</p></div>${admin ? '<button class="btn" id="r-add">Add rule</button>' : ""}</div>
+        <div id="r-form"></div>
+        <div class="table-wrap"><table><thead><tr><th>Rule</th><th>Type</th><th>Scope</th><th class="n">Threshold</th><th class="n">Window</th><th>Active</th>${admin ? "<th></th>" : ""}</tr></thead><tbody>
+        ${rules.items.map((r) => `<tr><td><strong>${esc(r.name)}</strong></td><td>${esc(r.type_label)}</td><td class="small">${r.commodity ? esc(r.commodity) : "All commodities"} · ${r.market ? esc(r.market) : "all markets"}</td><td class="n num">${fmt(r.threshold, 0)}%</td><td class="n">${r.rule_type === "unusual_movement" ? "1 day" : r.window_days + " days"}</td><td>${admin ? `<input type="checkbox" data-tog="${r.id}" ${r.active ? "checked" : ""} aria-label="Active">` : r.active ? '<span class="pill good">on</span>' : '<span class="pill">off</span>'}</td>${admin ? `<td class="n">${rowActions(`<button class="btn sm" data-edit="${r.id}">Edit</button><button class="btn sm bad" data-del="${r.id}">Delete</button>`)}</td>` : ""}</tr>`).join("")}</tbody></table></div></section>
+      <section class="card"><div class="card-head"><div><h2>Alert history</h2><p id="al-sub"></p></div><div class="toolbar">
+        <select class="input" id="al-type" aria-label="Alert type"><option value="all">All alert types</option>${rules.types.map((t) => `<option value="${t.key}">${esc(t.label)}</option>`).join("")}</select>
+        ${rangeSeg("al-days", String(days), [["7", "7 days"], ["30", "30 days"], ["90", "90 days"]])}${rangeSeg("al-sev", sev, [["all", "All"], ["high", "High"], ["medium", "Medium"]])}${rangeSeg("al-status", status, [["open", "Open"], ["reviewed", "Reviewed"], ["all", "All"]])}</div></div>
+        <div class="toolbar" style="margin-bottom:10px">${admin || S.user.role === "store_owner" ? '<button class="btn sm" id="al-bulk">Mark selected as reviewed</button>' : ""}<span class="small muted" id="al-count"></span></div>
+        <div class="table-wrap"><table><thead><tr><th><input type="checkbox" id="al-all" aria-label="Select all shown"></th><th>Started</th><th>Commodity</th><th>Market</th><th>Rule</th><th class="n">Measured</th><th>Severity</th><th>Status</th><th>What happened</th><th></th></tr></thead><tbody id="al-body"></tbody></table></div></section>
+      <section class="card"><div class="card-head"><div><h2>Anomaly detector</h2><p>Statistical check on every daily move, scored against the planted anomalies in the dataset (the detector never sees the labels).</p></div>
+        <div class="chips">${Object.entries(ev.by_kind).map(([k, v]) => `<span class="pill ${v.detected === v.planted ? "good" : "warn"}">${esc(k.replace(/_/g, " "))}: ${v.detected}/${v.planted}</span>`).join("")}</div></div>
+        <div class="kpis" style="margin-bottom:12px"><div class="kpi"><span class="eyebrow">Recall</span><span class="v">${fmt(ev.recall, 0)}%</span><span class="sub">${ev.detected} of ${ev.planted} planted caught</span></div><div class="kpi"><span class="eyebrow">Precision</span><span class="v">${fmt(ev.precision, 0)}%</span><span class="sub">flags that are planted or explained</span></div><div class="kpi"><span class="eyebrow">Flags · 120 days</span><span class="v">${an.total}</span><span class="sub">${Object.keys(an.by_cause).map((c) => `${an.by_cause[c]} ${c}`).join(" · ")}</span></div></div></section>`;
+    const drawRows = () => {
+      const rows = feed.items.filter((e) => (sev === "all" || e.severity === sev) && (status === "all" || (status === "open") !== e.reviewed) && (type === "all" || e.rule_type === type));
+      $("#al-count").textContent = `${rows.length} shown`;
+      $("#al-sub").textContent = `Last ${days} days, newest first. ${feed.summary.total} alerts in the period.`;
+      $("#al-body").innerHTML = rows.length ? rows.map((e) => `<tr><td><input type="checkbox" data-k="${esc(e.key)}" ${e.reviewed ? "disabled" : ""} ${selected.has(e.key) ? "checked" : ""} aria-label="Select alert"></td>
+        <td class="small num" style="white-space:nowrap">${e.date}${e.days > 1 ? `<div class="muted small">${e.days} days${e.ongoing ? ' · <span class="down">ongoing</span>' : ""}</div>` : ""}</td>
+        <td><strong>${esc(e.commodity)}</strong><div class="muted small">PHP ${fmt(e.price)} per ${esc(e.unit)}</div></td><td>${esc(e.market)}</td><td class="small">${esc(e.type_label)}</td>
+        <td class="n">${chg(e.value_pct)}</td><td>${sevPill(e.severity)}</td><td>${e.reviewed ? '<span class="pill">reviewed</span>' : '<span class="pill accent">open</span>'}</td>
+        <td class="small">${esc(e.message)}<div class="muted small">${esc(e.cause)}</div></td>
+        <td class="n">${e.reviewed || !(admin || S.user.role === "store_owner") ? "" : `<button class="btn sm" data-one="${esc(e.key)}">Mark reviewed</button>`}</td></tr>`).join("")
+        : '<tr><td colspan="10" class="empty">No alerts match these filters.</td></tr>';
+      $$("#al-body [data-k]").forEach((cb) => (cb.onchange = () => (cb.checked ? selected.add(cb.dataset.k) : selected.delete(cb.dataset.k))));
+      $$("#al-body [data-one]").forEach((b) => (b.onclick = () => review([b.dataset.one])));
+    };
+    const review = async (keys) => {
+      if (!keys.length) return toast("Select at least one open alert");
+      try { await api("/api/alerts/review", { method: "POST", body: { keys } }); toast(`${keys.length} alert(s) marked as reviewed`); route(); } catch (e) { toast(e.message); }
+    };
+    $("#al-all").onchange = (e) => { $$("#al-body [data-k]:not(:disabled)").forEach((cb) => { cb.checked = e.target.checked; e.target.checked ? selected.add(cb.dataset.k) : selected.delete(cb.dataset.k); }); };
+    if ($("#al-bulk")) $("#al-bulk").onclick = () => review([...selected]);
+    $("#al-type").onchange = (e) => { type = e.target.value; drawRows(); };
+    bindSeg("al-days", (v) => { lsSet("alDays", +v); days = +v; route(); });
+    bindSeg("al-sev", (v) => { sev = v; drawRows(); });
+    bindSeg("al-status", (v) => { status = v; lsSet("alStatus", v); drawRows(); });
+    drawRows();
+    // rules: add / edit / toggle / delete (market administrator)
+    const cubeC = S.meta.commodities, cubeM = S.meta.markets;
+    const openRule = (r) => {
+      const isNew = !r;
+      $("#r-form").innerHTML = `<form class="form-grid" id="r-f" style="margin:12px 0">
+        <label class="field">Rule name<input id="rf-name" maxlength="120" placeholder="Optional" value="${esc(r ? r.name : "")}"></label>
+        <label class="field">Alert type<select id="rf-type">${rules.types.map((t) => `<option value="${t.key}" ${r && r.rule_type === t.key ? "selected" : ""}>${esc(t.label)}</option>`).join("")}</select></label>
+        <label class="field">Commodity<select id="rf-c"><option value="0">All commodities</option>${cubeC.map((c) => `<option value="${c.id}" ${r && r.commodity_id === c.id ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></label>
+        <label class="field">Market<select id="rf-m"><option value="0">All markets</option>${cubeM.map((m) => `<option value="${m.id}" ${r && r.market_id === m.id ? "selected" : ""}>${esc(m.name)}</option>`).join("")}</select></label>
+        <label class="field">Threshold (%)<input id="rf-t" type="number" min="1" max="500" step="1" required value="${r ? fmt(r.threshold, 0) : 15}"></label>
+        <label class="field">Window<select id="rf-w">${rules.windows.map((w) => `<option value="${w}" ${r && r.window_days === w ? "selected" : (!r && w === 7 ? "selected" : "")}>${w === 1 ? "1 day" : w + " days"}</option>`).join("")}</select></label>
+        <div class="form-actions" style="grid-column:1/-1"><button class="btn primary" type="submit">${isNew ? "Add rule" : "Save rule"}</button><button class="btn" type="button" id="rf-cancel">Cancel</button></div></form>`;
+      const syncWindow = () => ($("#rf-w").disabled = $("#rf-type").value === "unusual_movement");
+      $("#rf-type").onchange = syncWindow; syncWindow();
+      $("#rf-cancel").onclick = () => ($("#r-form").innerHTML = "");
+      $("#r-f").onsubmit = async (e) => {
+        e.preventDefault();
+        const body = { name: $("#rf-name").value, rule_type: $("#rf-type").value, commodity_id: +$("#rf-c").value, market_id: +$("#rf-m").value, threshold: +$("#rf-t").value, window_days: +$("#rf-w").value };
+        try { await api(isNew ? "/api/alert-rules" : `/api/alert-rules/${r.id}`, { method: isNew ? "POST" : "PUT", body }); toast(isNew ? "Rule added" : "Rule saved"); route(); } catch (err) { toast(err.message); }
+      };
+    };
+    if (admin) {
+      $("#r-add").onclick = () => openRule(null);
+      $$("[data-edit]", page).forEach((b) => (b.onclick = () => openRule(rules.items.find((r) => r.id === +b.dataset.edit))));
+      $$("[data-tog]", page).forEach((b) => (b.onchange = async () => { try { await api(`/api/alert-rules/${b.dataset.tog}`, { method: "PUT", body: { active: b.checked } }); toast(b.checked ? "Rule switched on" : "Rule switched off"); route(); } catch (e) { toast(e.message); } }));
+      $$("[data-del]", page).forEach((b) => (b.onclick = async () => { if (!confirm("Delete this rule? Its alert history is recalculated without it.")) return; try { await api(`/api/alert-rules/${b.dataset.del}`, { method: "DELETE" }); toast("Rule deleted"); route(); } catch (e) { toast(e.message); } }));
+    }
+  }
+
+  // ------------------------------------------------------------------ vendor price submissions (verification queue)
+  async function pageSubmissions(page) {
+    const d = await api("/api/reports");
+    let status = lsGet("subStatus", "pending"), verdict = "all";
+    const count = (s) => d.items.filter((r) => r.status === s).length;
+    const pendingRisk = d.items.filter((r) => r.status === "pending" && r.verdict !== "consistent").length;
+    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Price verification</div><h1>Price Submissions</h1><p>Prices vendors report from their stall, each checked against the model's expected price. Verify a submission to write it to the price board, reject it, or correct its figures first. Every decision is logged.</p></div></div>
+      <section class="kpis">
+        <div class="kpi hero"><span class="eyebrow">Awaiting verification</span><span class="v">${count("pending")}</span><span class="sub">${pendingRisk} flagged unusual or suspicious</span></div>
+        <div class="kpi"><span class="eyebrow">Verified</span><span class="v">${count("approved")}</span><span class="sub">written to the price board</span></div>
+        <div class="kpi"><span class="eyebrow">Rejected</span><span class="v">${count("rejected")}</span><span class="sub">not used</span></div></section>
+      <section class="card"><div class="card-head"><div><h2>Submissions</h2><p id="sub-count"></p></div><div class="toolbar">
+        <select class="input" id="sub-v" aria-label="Check result"><option value="all">Any check result</option><option value="consistent">Consistent</option><option value="unusual">Unusual</option><option value="suspicious">Suspicious</option></select>
+        ${rangeSeg("sub-s", status, [["pending", "Pending"], ["approved", "Verified"], ["rejected", "Rejected"], ["all", "All"]])}</div></div>
+        <div id="sub-edit"></div>
+        <div class="table-wrap"><table><thead><tr><th>For date</th><th>Submitted by</th><th>Commodity</th><th>Market</th><th class="n">Low–high</th><th class="n">Average</th><th class="n">Model expected</th><th class="n">z</th><th>Check</th><th>Status</th><th></th></tr></thead><tbody id="sub-body"></tbody></table></div></section>`;
+    const rows = () => d.items.filter((r) => (status === "all" || r.status === status) && (verdict === "all" || r.verdict === verdict));
+    const draw = () => {
+      const list = rows();
+      $("#sub-count").textContent = `${list.length} shown · newest first, pending first`;
+      $("#sub-body").innerHTML = list.length ? list.map((r) => `<tr><td class="small num" style="white-space:nowrap">${r.date}</td><td class="small">${esc(r.reporter || "–")}</td><td><strong>${esc(r.commodity)}</strong></td><td>${r.market}</td>
+        <td class="n num">${fmt(r.price_low)}–${fmt(r.price_high)}</td><td class="n num"><strong>${peso(r.price_avg)}</strong></td><td class="n num">${peso(r.expected_price)}</td><td class="n num">${fmt(r.z_score, 1)}</td><td>${verdictPill(r.verdict)}</td>
+        <td>${statusPill(r.status)}${r.note ? `<div class="small muted">${esc(r.note)}</div>` : ""}</td>
+        <td class="n">${r.status === "pending" ? rowActions(`<button class="btn sm good" data-rv="${r.id}" data-d="approved">Verify</button><button class="btn sm bad" data-rv="${r.id}" data-d="rejected">Reject</button><button class="btn sm" data-ed="${r.id}">Correct</button>`) : ""}</td></tr>`).join("")
+        : '<tr><td colspan="11" class="empty">No submissions match these filters.</td></tr>';
+      $$("[data-rv]", page).forEach((b) => (b.onclick = async () => { try { await api(`/api/reports/${b.dataset.rv}/review`, { method: "POST", body: { decision: b.dataset.d } }); toast(`Submission ${b.dataset.d === "approved" ? "verified" : "rejected"}`); refreshBell(); route(); } catch (e) { toast(e.message); } }));
+      $$("[data-ed]", page).forEach((b) => (b.onclick = () => correct(d.items.find((x) => x.id === +b.dataset.ed))));
+    };
+    const correct = (r) => {
+      $("#sub-edit").innerHTML = `<form class="form-grid" id="sub-f" style="margin:12px 0"><div class="note-box" style="grid-column:1/-1">Correcting <strong>${esc(r.commodity)}</strong> at ${r.market} submitted by ${esc(r.reporter || "a vendor")}. The check is recalculated when you save.</div>
+        <label class="field">Low (₱)<input id="sf-lo" type="number" step="0.25" min="0.25" required value="${r.price_low}"></label>
+        <label class="field">Average (₱)<input id="sf-av" type="number" step="0.25" min="0.25" required value="${r.price_avg}"></label>
+        <label class="field">High (₱)<input id="sf-hi" type="number" step="0.25" min="0.25" required value="${r.price_high}"></label>
+        <label class="field">Note<input id="sf-no" maxlength="300" value="${esc(r.note || "")}" placeholder="Reason for the correction"></label>
+        <div class="form-actions" style="grid-column:1/-1"><button class="btn primary" type="submit">Save correction</button><button class="btn" type="button" id="sf-x">Cancel</button></div></form>`;
+      $("#sf-x").onclick = () => ($("#sub-edit").innerHTML = "");
+      $("#sub-f").onsubmit = async (e) => {
+        e.preventDefault();
+        try { await api(`/api/reports/${r.id}`, { method: "PUT", body: { price_low: +$("#sf-lo").value, price_avg: +$("#sf-av").value, price_high: +$("#sf-hi").value, note: $("#sf-no").value } }); toast("Correction saved"); route(); }
+        catch (err) { toast(err.message); }
+      };
+    };
+    $("#sub-v").onchange = (e) => { verdict = e.target.value; draw(); };
+    bindSeg("sub-s", (v) => { status = v; lsSet("subStatus", v); draw(); });
+    draw();
+  }
+
+  // ------------------------------------------------------------------ market reports (CSV / print to PDF)
+  async function pageReports(page) {
+    const kinds = (await api("/api/market-reports")).kinds;
+    let kind = lsGet("repKind", "daily"), days = null, market = 0, commodity = 0, rep = null;
+    const K = () => kinds.find((k) => k.key === kind) || kinds[0];
+    const dayOpts = [["1", "Latest day"], ["7", "7 days"], ["30", "30 days"], ["56", "8 weeks"], ["90", "90 days"], ["365", "1 year"]];
+    const run = async () => {
+      rep = await api("/api/market-reports", { method: "POST", body: { kind, days: days || K().default_days, market_id: market, commodity_id: commodity } });
+      draw();
+    };
+    const draw = () => {
+      const cols = rep.columns, shown = rep.rows.slice(0, 300);
+      $("#rep-out").innerHTML = `<section class="kpis">${rep.summary.map((s, i) => `<div class="kpi ${i === 0 ? "hero" : ""}"><span class="eyebrow">${esc(s.label)}</span><span class="v" style="font-size:${String(s.value).length > 12 ? "1.05rem" : "1.6rem"}">${esc(s.value)}</span></div>`).join("")}</section>
+        <section class="card"><div class="card-head"><div><h2>${esc(rep.title)}</h2><p>${esc(rep.help)} ${rep.rows.length} rows${rep.truncated ? " (capped; export has the same rows)" : ""}.</p></div></div>
+        <div class="table-wrap"><table><thead><tr>${cols.map((c) => `<th${c.kind !== "text" ? ' class="n"' : ""}>${esc(c.label)}</th>`).join("")}</tr></thead><tbody>
+        ${shown.length ? shown.map((r) => `<tr>${cols.map((c) => `<td${c.kind !== "text" ? ' class="n num"' : ""}>${cellTxt(c, r[c.key])}</td>`).join("")}</tr>`).join("") : `<tr><td colspan="${cols.length}" class="empty">No rows for these filters.</td></tr>`}</tbody></table></div>
+        ${rep.rows.length > shown.length ? `<p class="small muted">Showing the first ${shown.length} of ${rep.rows.length} rows.</p>` : ""}</section>`;
+      $("#rep-csv").disabled = !rep.rows.length;
+      $("#rep-pdf").disabled = !rep.rows.length;
+    };
+    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Reports · export</div><h1>Market Reports</h1><p>Seven reports built from the same data as the screens. Export a CSV for spreadsheets, or print to PDF from the browser (choose Save as PDF as the destination).</p></div></div>
+      <section class="card"><form class="form-grid" id="rep-f" style="align-items:end">
+        <label class="field" style="grid-column:span 2">Report type<select id="rep-k">${kinds.map((k) => `<option value="${k.key}" ${k.key === kind ? "selected" : ""}>${esc(k.label)}</option>`).join("")}</select></label>
+        <label class="field">Period<select id="rep-d">${dayOpts.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select></label>
+        <label class="field">Market<select id="rep-m"><option value="0">All markets</option>${S.meta.markets.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join("")}</select></label>
+        <label class="field">Commodity<select id="rep-c"><option value="0">All commodities</option>${S.meta.commodities.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select></label>
+        <div class="toolbar" style="grid-column:1/-1"><button class="btn primary" type="submit">Generate report</button><button class="btn" type="button" id="rep-csv" disabled>Export CSV</button><button class="btn" type="button" id="rep-pdf" disabled>Print / Save as PDF</button></div>
+      </form></section><div id="rep-out"></div>`;
+    const syncDays = () => { days = null; $("#rep-d").value = String(K().default_days); $("#rep-d").disabled = kind === "forecast" || kind === "daily"; };
+    $("#rep-k").onchange = (e) => { kind = e.target.value; lsSet("repKind", kind); syncDays(); run(); };
+    $("#rep-d").onchange = (e) => { days = +e.target.value; };
+    $("#rep-m").onchange = (e) => { market = +e.target.value; };
+    $("#rep-c").onchange = (e) => { commodity = +e.target.value; };
+    $("#rep-f").onsubmit = (e) => { e.preventDefault(); days = +$("#rep-d").value; run(); };
+    $("#rep-csv").onclick = () => downloadCsv(`${kind}-report.csv`, rep.columns, rep.rows);
+    $("#rep-pdf").onclick = () => printReport(rep.title, `Generated from TINDA-PRICE Bagsakan · data as of ${fmtDate(rep.as_of)}`,
+      `<table>${rep.summary.map((s) => `<tr><th>${esc(s.label)}</th><td>${esc(s.value)}</td></tr>`).join("")}</table>${tableHtml(rep.columns, rep.rows.slice(0, 400))}`);
+    syncDays();
+    await run();
+  }
+
+  // ------------------------------------------------------------------ market comparison
+  async function pageComparison(page) {
+    const list = S.meta.commodities;
+    let cid = lsGet("cmpC", S.sel.c), period = +lsGet("cmpP", 30), picked = null;
+    const hidden = new Set();
+    const colors = SERIES();
+    const load = () => api(`/api/market-comparison?commodity_id=${cid}`);
+    const spread = await api("/api/market-comparison?commodity_id=0");
+    let d = await load();
+    const draw = () => {
+      const p = d.periods[String(period)], rows = p.markets;
+      const mk = (code) => d.markets.find((m) => m.code === code);
+      const cheapest = p.markets.find((r) => r.code === p.cheapest), dearest = p.markets.find((r) => r.code === p.dearest);
+      $("#cmp-kpis").innerHTML = `<div class="kpi hero"><span class="eyebrow">Cheapest market</span><span class="v" style="font-size:1.3rem">${esc(mk(p.cheapest).name)}</span><span class="sub">${peso(cheapest.avg)} average · ${period} days</span></div>
+        <div class="kpi"><span class="eyebrow">Most expensive</span><span class="v" style="font-size:1.3rem">${esc(mk(p.dearest).name)}</span><span class="sub">${peso(dearest.avg)} average</span></div>
+        <div class="kpi"><span class="eyebrow">Price difference</span><span class="v">${peso(p.difference)}</span><span class="sub">${pctTxt(p.difference_pct, 1)} above the cheapest</span></div>
+        <div class="kpi"><span class="eyebrow">Lowest recorded price</span><span class="v" style="font-size:1.3rem">${peso(p.lowest_recorded.price)}</span><span class="sub">${esc(mk(p.lowest_recorded.market).name)} · ${fmtDate(p.lowest_recorded.date)}</span></div>`;
+      $("#cmp-bars").innerHTML = rows.slice().sort((a, b) => a.avg - b.avg).map((r) => {
+        const max = Math.max(...rows.map((x) => x.avg)), w = (r.avg / max) * 100, low = r.code === p.cheapest;
+        return `<div class="cmp-row"><div class="cmp-name"><strong>${esc(r.name)}</strong><span class="muted small">${r.code}</span></div><div class="cmp-track"><div class="cmp-fill ${low ? "low" : ""}" style="width:${w}%"></div></div><div class="cmp-val num">${peso(r.avg)}${low ? ' <span class="pill good">lowest</span>' : ""}</div></div>`;
+      }).join("");
+      $("#cmp-table").innerHTML = `<table><thead><tr><th>Market</th><th class="n">Today</th><th class="n">${period}-day average</th><th class="n">Low (date)</th><th class="n">High (date)</th><th class="n">vs cheapest</th><th class="n">Rank</th></tr></thead><tbody>
+        ${[...rows].sort((a, b) => a.rank - b.rank).map((r) => `<tr><td><strong>${esc(r.name)}</strong></td><td class="n num">${peso(r.today)}</td><td class="n num">${peso(r.avg)}</td><td class="n num">${peso(r.low)}<div class="muted small">${shortDate(r.low_date)}</div></td><td class="n num">${peso(r.high)}<div class="muted small">${shortDate(r.high_date)}</div></td><td class="n">${r.code === p.cheapest ? '<span class="pill good">cheapest</span>' : chg(r.vs_cheapest_pct)}</td><td class="n num">${r.rank}</td></tr>`).join("")}</tbody></table>`;
+      const codes = d.markets.map((m) => m.code), n = Math.min(period, d.series.dates.length);
+      $("#cmp-chips").innerHTML = codes.map((k, i) => `<button class="chip ${hidden.has(k) ? "" : "on"}" data-k="${k}"><span class="sw" style="background:${colors[i]}"></span>${esc(mk(k).name)}</button>`).join("");
+      $$("#cmp-chips .chip").forEach((b) => (b.onclick = () => { hidden.has(b.dataset.k) ? hidden.delete(b.dataset.k) : hidden.add(b.dataset.k); draw(); }));
+      S.charts.forEach((c) => c.canvas && c.canvas.id === "cmp-line" && c.destroy()); S.charts = S.charts.filter((c) => !(c.canvas && c.canvas.id === "cmp-line"));
+      mkChart($("#cmp-line"), { type: "line", data: { labels: d.series.dates.slice(-n), datasets: codes.filter((k) => !hidden.has(k)).map((k) => line(mk(k).name, d.series.prices[k].slice(-n), colors[codes.indexOf(k)], { borderWidth: 1.6 })) }, options: baseOptions() });
+    };
+    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Market comparison · wholesale</div><h1>${esc(d.commodity.name)} – Wholesale Price Comparison</h1><p>Which bagsakan sells this commodity cheapest, which is the most expensive, and by how much. Per ${esc(d.commodity.unit)}. Dataset values (synthetic), as of ${fmtDate(d.as_of)}.</p></div></div>
+      <section class="card"><form class="form-grid" style="align-items:end"><label class="field">Commodity<select id="cmp-c">${optionsByCategory(list.map((c) => ({ ...c, status: "active" })), cid)}</select></label>
+        <label class="field">Period<div class="seg" id="cmp-p">${[[7, "7 days"], [30, "30 days"], [90, "90 days"], [365, "1 year"]].map(([v, l]) => `<button type="button" data-v="${v}" class="${v === period ? "on" : ""}">${l}</button>`).join("")}</div></label></form></section>
+      <section class="kpis" id="cmp-kpis"></section>
+      <section class="card"><div class="card-head"><div><h2>Price by market</h2><p>Average for the period. Green: cheapest.</p></div></div><div id="cmp-bars"></div></section>
+      <section class="card"><div class="card-head"><div><h2>Market comparison table</h2><p>Compare any markets, ranked by average price</p></div></div><div class="table-wrap" id="cmp-table"></div></section>
+      <section class="card"><div class="card-head"><div><h2>Historical comparison</h2><p>Daily average at each market. Click a market to compare or hide it.</p></div></div><div class="chips" id="cmp-chips" style="margin-bottom:10px"></div><div class="chart tall"><canvas id="cmp-line"></canvas></div></section>
+      <section class="card"><div class="card-head"><div><h2>All commodities: where the spread is widest today</h2><p>Cheapest and most expensive market for each commodity</p></div></div><div class="table-wrap"><table><thead><tr><th>Commodity</th><th>Cheapest</th><th class="n">Price</th><th>Most expensive</th><th class="n">Price</th><th class="n">Difference</th><th class="n">30-day spread</th></tr></thead><tbody>
+        ${spread.spread.rows.map((r) => `<tr class="click" data-cid="${r.id}"><td><strong>${esc(r.name)}</strong> <span class="muted small">per ${esc(r.unit)}</span></td><td>${esc(r.cheapest)}</td><td class="n num">${peso(r.cheapest_price)}</td><td>${esc(r.dearest)}</td><td class="n num">${peso(r.dearest_price)}</td><td class="n num">${peso(r.difference)} <span class="muted small">(${pctTxt(r.difference_pct, 0)})</span></td><td class="n">${pctTxt(r.avg30_difference_pct, 0)}</td></tr>`).join("")}</tbody></table></div></section>`;
+    $("#cmp-c").onchange = async (e) => { cid = +e.target.value; lsSet("cmpC", cid); d = await load(); draw(); };
+    bindSeg("cmp-p", (v) => { period = +v; lsSet("cmpP", period); draw(); });
+    $$("tr[data-cid]", page).forEach((tr) => (tr.onclick = async () => { cid = +tr.dataset.cid; lsSet("cmpC", cid); $("#cmp-c").value = String(cid); d = await load(); draw(); window.scrollTo({ top: 0, behavior: "smooth" }); }));
+    draw();
+  }
+
+  // ------------------------------------------------------------------ supply and market insights
+  async function pageInsights(page) {
+    const list = S.meta.commodities;
+    let cid = lsGet("insC", 0);
+    const load = () => api(`/api/insights?${cid ? "commodity_id=" + cid + "&" : ""}days=90`);
+    const d = await load();
+    const sel = d.selected;
+    const statusPillI = (s) => `<span class="pill ${s === "High" ? "good" : s === "Low" ? "bad" : ""}">${s === "High" ? "▲ high" : s === "Low" ? "▼ low" : "normal"}</span>`;
+    const relPill = (c) => (c == null ? '<span class="muted">–</span>' : `<span class="pill ${c <= -0.1 ? "good" : c >= 0.1 ? "accent" : ""}">${fmt(c, 2)}</span>`);
+    const high = d.commodities.filter((r) => r.status === "High").length, low = d.commodities.filter((r) => r.status === "Low").length;
+    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Supply and market insights · last 90 days</div><h1>Supply &amp; Market Insights</h1><p>How supply is moving and how prices move with it. Supply is High when the last 90 days are more than 5% above a typical 90 days over the past year, and Low when they are more than 5% below. The price-supply relationship is measured from the data, not assumed.</p></div></div>
+      <section class="card"><form class="form-grid" style="align-items:end"><label class="field">Focus commodity<select id="ins-c"><option value="0">All commodities</option>${optionsByCategory(list.map((c) => ({ ...c, status: "active" })), cid)}</select></label>
+        <div class="note-box" style="grid-column:span 2">${high} commodities with high supply · ${low} with low supply in the last 90 days. ${sel ? `Relationship for ${esc(sel.commodity.name)}: ${esc(sel.relation.interpretation)}` : "Pick a commodity to see its trends, markets and price-supply relationship."}</div></form></section>
+      ${sel ? `<section class="kpis"><div class="kpi hero"><span class="eyebrow">Arrivals · 90 days</span><span class="v">${kgTxt(d.commodities.find((r) => r.id === sel.commodity.id).arrivals_kg)}</span><span class="sub">${chg(d.commodities.find((r) => r.id === sel.commodity.id).change_pct)} vs previous 90 days</span></div>
+        <div class="kpi"><span class="eyebrow">Highest supply market</span><span class="v" style="font-size:1.2rem">${esc(sel.high_markets[0].name)}</span><span class="sub">${kgTxt(sel.high_markets[0].kg)} · ${fmt(sel.high_markets[0].share, 0)}% share</span></div>
+        <div class="kpi"><span class="eyebrow">Lowest supply market</span><span class="v" style="font-size:1.2rem">${esc(sel.low_markets[0].name)}</span><span class="sub">${kgTxt(sel.low_markets[0].kg)} · ${fmt(sel.low_markets[0].share, 0)}% share</span></div>
+        <div class="kpi"><span class="eyebrow">Price–supply correlation</span><span class="v">${sel.relation.corr == null ? "–" : fmt(sel.relation.corr, 2)}</span><span class="sub">daily changes, R² ${sel.relation.r2 == null ? "–" : fmt(sel.relation.r2, 3)}</span></div></section>
+      <section class="grid g2"><div class="card"><div class="card-head"><div><h2>Commodity supply trend</h2><p>Weekly arrivals by market, last 26 weeks (kg)</p></div></div><div class="chart tall"><canvas id="ins-trend"></canvas></div></div>
+        <div class="card"><div class="card-head"><div><h2>Arrival trend</h2><p>Monthly arrivals, last 12 months (kg)</p></div></div><div class="chart tall"><canvas id="ins-month"></canvas></div></div></section>
+      <section class="grid g2"><div class="card"><div class="card-head"><div><h2>Price and supply relationship</h2><p>Each dot is one market-day: change in arrivals (x) against change in price (y), last 365 days</p></div></div><div class="chart tall"><canvas id="ins-scatter"></canvas></div></div>
+        <div class="card"><div class="card-head"><div><h2>Market supply comparison</h2><p>Arrivals per market for ${esc(sel.commodity.name)}, last 90 days</p></div></div><div class="table-wrap"><table><thead><tr><th>Market</th><th class="n">Arrivals</th><th class="n">Share</th><th></th></tr></thead><tbody>
+          ${sel.markets.slice().sort((a, b) => b.kg - a.kg).map((m) => `<tr><td><strong>${esc(m.name)}</strong></td><td class="n num">${kgTxt(m.kg)}</td><td class="n num">${fmt(m.share, 1)}%</td><td>${sel.high_markets.some((x) => x.market_id === m.market_id) ? '<span class="pill good">high supply</span>' : sel.low_markets.some((x) => x.market_id === m.market_id) ? '<span class="pill bad">low supply</span>' : ""}</td></tr>`).join("")}</tbody></table></div>
+          <p class="small muted" style="margin:10px 0 0">${esc(sel.relation.interpretation)} ${esc(d.relation_note)}</p></div></section>` : ""}
+      <section class="card"><div class="card-head"><div><h2>Supply availability · all commodities</h2><p>Arrivals in the last 90 days compared with the previous 90 days and with a typical 90 days in the past year</p></div></div>
+        <div class="table-wrap"><table><thead><tr><th>Commodity</th><th>Supply status</th><th class="n">Arrivals</th><th class="n">vs previous 90 days</th><th class="n">vs typical</th><th class="n">Price, 90 days</th><th class="n">Price–supply correlation</th></tr></thead><tbody>
+          ${d.commodities.map((r) => `<tr class="click" data-cid="${r.id}"><td><strong>${esc(r.name)}</strong> <span class="muted small">${esc(r.category)}</span></td><td>${statusPillI(r.status)}</td><td class="n num">${kgTxt(r.arrivals_kg)}</td><td class="n">${chg(r.change_pct)}</td><td class="n">${chg(r.vs_typical_pct)}</td><td class="n">${chg(r.price_change_pct)}</td><td class="n">${relPill(r.corr)}</td></tr>`).join("")}</tbody></table></div></section>
+      <section class="card"><div class="card-head"><div><h2>Market supply comparison · all commodities</h2><p>Share of total arrivals, last 90 days</p></div></div><div class="table-wrap"><table><thead><tr><th>Market</th><th class="n">Arrivals</th><th class="n">Share</th></tr></thead><tbody>
+        ${d.markets.map((m) => `<tr><td><strong>${esc(m.name)}</strong></td><td class="n num">${kgTxt(m.kg)}</td><td class="n num">${fmt(m.share, 1)}%</td></tr>`).join("")}</tbody></table></div></section>`;
+    $("#ins-c").onchange = (e) => { cid = +e.target.value; lsSet("insC", cid); route(); };
+    $$("tr[data-cid]", page).forEach((tr) => (tr.onclick = () => { cid = +tr.dataset.cid; lsSet("insC", cid); route(); }));
+    if (!sel) return;
+    const colors = SERIES(), so = baseOptions((v) => fmt(v / 1000, 1) + " t");
+    mkChart($("#ins-trend"), { type: "bar", data: { labels: sel.trend.labels, datasets: Object.keys(sel.trend.series).map((k, i) => ({ label: k, data: sel.trend.series[k], backgroundColor: colors[i % colors.length], stack: "w", borderRadius: 2, barPercentage: 0.9, categoryPercentage: 0.9 })) }, options: { ...so, scales: { x: { ...so.scales.x, stacked: true }, y: { ...so.scales.y, stacked: true } } } });
+    mkChart($("#ins-month"), { type: "line", data: { labels: sel.monthly.labels, datasets: [line("Arrivals (kg)", sel.monthly.kg, cssVar("--s2"), { borderWidth: 2.2, fill: true, backgroundColor: tint(cssVar("--s2"), 0.12) })] }, options: baseOptions((v) => fmt(v / 1000, 0) + " t") });
+    const sc = baseOptions((v) => fmt(v, 2));
+    sc.interaction = { mode: "nearest", intersect: true };
+    mkChart($("#ins-scatter"), { type: "scatter", data: { datasets: [{ label: "Market-day", data: sel.scatter.map(([x, y]) => ({ x, y })), backgroundColor: tint(cssVar("--s1"), 0.45), pointRadius: 3 }] },
+      options: { ...sc, plugins: { ...sc.plugins, tooltip: { ...sc.plugins.tooltip, callbacks: { label: (c) => ` arrivals ${pctTxt(c.raw.x * 100, 1)} · price ${pctTxt(c.raw.y * 100, 1)}` } } }, scales: { x: { title: { display: true, text: "Change in arrivals (daily, log)", color: cssVar("--muted") }, grid: { color: cssVar("--line") }, ticks: { color: cssVar("--muted") } }, y: { title: { display: true, text: "Change in price (daily, log)", color: cssVar("--muted") }, grid: { color: cssVar("--line") }, ticks: { color: cssVar("--muted") } } } } });
+  }
+
+  // ------------------------------------------------------------------ price scenario analysis
+  async function pageScenarios(page) {
+    const d = await api("/api/scenarios");
+    const byId = Object.fromEntries(d.commodities.map((c) => [c.id, c]));
+    let beta = +lsGet("scBeta", d.assumed);
+    const defaults = [{ id: 1, name: "Arrivals drop 20%", cid: d.commodities[0].id, kind: "supply", amount: -20 },
+      { id: 2, name: "Arrivals drop 10%", cid: d.commodities[0].id, kind: "supply", amount: -10 },
+      { id: 3, name: "Price up 10% (direct)", cid: d.commodities[0].id, kind: "price", amount: 10 }];
+    let list = lsGet("scList", defaults), nextId = Math.max(0, ...list.map((s) => s.id)) + 1;
+    const calc = (s) => {
+      const c = byId[s.cid], p0 = c.price;
+      if (s.kind === "supply") { const pct = Math.exp(beta * Math.log(1 + s.amount / 100)) - 1; return { p1: p0 * (1 + pct), pct: pct * 100, arrivals: s.amount }; }
+      const pct = s.amount / 100, implied = Math.exp(Math.log(1 + pct) / beta) - 1;
+      return { p1: p0 * (1 + pct), pct: s.amount, arrivals: implied * 100 };
+    };
+    const draw = () => {
+      const rows = list.map((s) => ({ s, c: byId[s.cid], r: calc(s) }));
+      $("#sc-out").innerHTML = `<section class="card"><div class="card-head"><div><h2>Compare scenarios</h2><p>Estimated price after each scenario, using the elasticity above. Scenarios show direction and size, not a forecast.</p></div></div>
+        <div class="table-wrap"><table><thead><tr><th>Scenario</th><th>Commodity</th><th>Shock</th><th class="n">Today</th><th class="n">Estimated price</th><th class="n">Price impact</th><th class="n">Arrivals impact</th><th></th></tr></thead><tbody>
+        ${rows.map(({ s, c, r }) => `<tr><td><input class="input" data-sn="${s.id}" value="${esc(s.name)}" aria-label="Scenario name" style="min-width:170px"></td><td>${esc(c.name)}</td><td class="small">${s.kind === "supply" ? "Arrivals " + (s.amount > 0 ? "+" : "") + s.amount + "%" : "Price " + (s.amount > 0 ? "+" : "") + s.amount + "% (direct)"}</td>
+          <td class="n num">${peso(c.price)}</td><td class="n num"><strong>${peso(r.p1)}</strong></td><td class="n">${chg(r.pct)}</td><td class="n">${s.kind === "supply" ? `<span class="small">${pctTxt(s.amount, 0)}</span>` : `<span class="small">${pctTxt(r.arrivals, 0)} <span class="muted">implied</span></span>`}</td>
+          <td class="n">${rowActions(`<button class="btn sm" data-ds="${s.id}">Remove</button>`)}</td></tr>`).join("")}</tbody></table></div>
+        <form class="form-grid" id="sc-add" style="margin-top:14px;align-items:end">
+          <label class="field">Scenario name<input id="sa-n" placeholder="e.g. Typhoon cuts supply" maxlength="60"></label>
+          <label class="field">Commodity<select id="sa-c">${optionsByCategory(d.commodities.map((c) => ({ id: c.id, name: c.name, category: c.category, status: "active" })), rows[0] ? rows[0].s.cid : d.commodities[0].id)}</select></label>
+          <label class="field">Shock<select id="sa-k"><option value="supply">Change in arrivals (%)</option><option value="price">Change in price (%)</option></select></label>
+          <label class="field">Size (%)<input id="sa-a" type="number" step="1" min="-90" max="200" value="-20"></label>
+          <div class="form-actions"><button class="btn primary" type="submit">Add scenario</button></div></form>
+        </section>`;
+      $$("[data-sn]").forEach((inp) => (inp.onchange = () => { const s = list.find((x) => x.id === +inp.dataset.sn); s.name = inp.value.trim().slice(0, 60) || s.name; lsSet("scList", list); draw(); }));
+      $$("[data-ds]").forEach((b) => (b.onclick = () => { list = list.filter((x) => x.id !== +b.dataset.ds); lsSet("scList", list); draw(); }));
+      $("#sc-add").onsubmit = (e) => { e.preventDefault(); const a = +$("#sa-a").value; if (!a) return toast("Enter a size other than 0"); list.push({ id: nextId++, name: $("#sa-n").value.trim() || "Scenario " + nextId, cid: +$("#sa-c").value, kind: $("#sa-k").value, amount: a }); lsSet("scList", list); draw(); };
+      S.charts.forEach((c) => c.canvas && c.canvas.id === "sc-chart" && c.destroy()); S.charts = S.charts.filter((c) => !(c.canvas && c.canvas.id === "sc-chart"));
+      const o = baseOptions((v) => pctTxt(v, 0));
+      mkChart($("#sc-chart"), { type: "bar", data: { labels: rows.map(({ s }) => s.name), datasets: [{ label: "Price impact", data: rows.map(({ r }) => +r.pct.toFixed(2)), backgroundColor: rows.map(({ r }) => (r.pct >= 0 ? cssVar("--s1") : cssVar("--s2"))), borderRadius: 4, barPercentage: 0.6 }] }, options: { ...o, plugins: { ...o.plugins, legend: { display: false } }, scales: { ...o.scales, x: { ...o.scales.x, ticks: { ...o.scales.x.ticks, callback(v) { return this.getLabelForValue(v); } } } } } });
+    };
+    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Scenario analysis · what if</div><h1>Price Scenario Analysis</h1><p>What a change in arrivals or prices would do to a commodity's price, using a price elasticity. The data check shows whether the history supports the assumed value.</p></div></div>
+      <section class="card"><div class="card-head"><div><h2>Method</h2><p>${esc(d.methodology)}</p></div></div>
+        <div class="form-grid" style="align-items:end"><label class="field">Assumed price elasticity to arrivals<div class="toolbar"><input type="range" id="sc-b" min="-1" max="-0.05" step="0.05" value="${beta}" aria-label="Elasticity"><span class="mono" id="sc-bv">${fmt(beta, 2)}</span></div></label>
+          <button class="btn" id="sc-reset">Reset to ${fmt(d.assumed, 2)}</button></div></section>
+      <div id="sc-out"></div>
+      <section class="card"><div class="card-head"><div><h2>Elasticity by commodity</h2><p>Assumed value used for scenarios, beside the value estimated from the data (last 365 days, daily changes, pooled over markets)</p></div></div>
+        <div class="table-wrap"><table><thead><tr><th>Commodity</th><th class="n">Price today</th><th class="n">Estimated from data</th><th class="n">Fit (R²)</th><th class="n">Sample</th><th>Data check</th></tr></thead><tbody>
+        ${d.commodities.map((c) => `<tr><td><strong>${esc(c.name)}</strong></td><td class="n num">${peso(c.price)}</td><td class="n num">${c.beta_data == null ? "–" : fmt(c.beta_data, 3)}</td><td class="n num">${c.r2 == null ? "–" : fmt(c.r2, 3)}</td><td class="n num">${fmt(c.n, 0)}</td><td>${c.data_check === "confirms" ? '<span class="pill good">confirms sign</span>' : c.data_check === "insufficient" ? '<span class="pill">insufficient data</span>' : '<span class="pill warn">does not confirm</span>'}</td></tr>`).join("")}</tbody></table></div></section>
+      <section class="card"><div class="card-head"><h2>Estimated price impact</h2></div><div class="chart tall"><canvas id="sc-chart"></canvas></div></section>`;
+    $("#sc-b").oninput = (e) => { beta = +e.target.value; $("#sc-bv").textContent = fmt(beta, 2); lsSet("scBeta", beta); draw(); };
+    $("#sc-reset").onclick = () => { beta = d.assumed; lsSet("scBeta", beta); $("#sc-b").value = String(beta); $("#sc-bv").textContent = fmt(beta, 2); draw(); };
+    draw();
   }
 
   // ------------------------------------------------------------------ watchlist
@@ -729,52 +1430,44 @@
           <label class="field">Target (₱)<input id="w-p" type="number" step="0.5" min="0.5" required value="${pf.price ? Math.round(pf.price * 0.9) : ""}"></label>
           <button class="btn primary" type="submit">Add to watchlist</button></form></section>
         <section class="card">${items.length ? `<div class="table-wrap"><table><thead><tr><th>Commodity</th><th>Market</th><th class="n">Now</th><th class="n">Target</th><th>Status</th><th>Expected</th><th></th></tr></thead><tbody>
-          ${items.map((w) => `<tr><td><strong>${esc(w.commodity)}</strong></td><td>${w.market}</td><td class="n num">${peso(w.price)}</td><td class="n num">${w.direction === "below" ? "≤" : "≥"} ${peso(w.target_price)}</td><td>${w.triggered ? '<span class="pill good">✓ target hit</span>' : '<span class="pill">watching</span>'}</td><td class="small">${w.triggered ? "now" : w.expected_date ? "forecast: " + fmtDate(w.expected_date) : '<span class="muted">not within 30 days</span>'}</td><td class="n"><button class="btn sm bad" data-del="${w.id}">Remove</button></td></tr>`).join("")}</tbody></table></div>` : '<div class="empty">Nothing on your watchlist yet. Add a commodity above.</div>'}</section>`;
+          ${items.map((w) => `<tr><td><strong>${esc(w.commodity)}</strong></td><td>${w.market}</td><td class="n num">${peso(w.price)}</td><td class="n num">${w.direction === "below" ? "≤" : "≥"} ${peso(w.target_price)}</td><td>${w.triggered ? '<span class="pill good">✓ target hit</span>' : '<span class="pill">watching</span>'}</td><td class="small">${w.triggered ? "now" : w.expected_date ? "forecast: " + fmtDate(w.expected_date) : '<span class="muted">not within 30 days</span>'}</td><td class="n">${rowActions(`<button class="btn sm" data-wh="${w.commodity_id}:${w.market_id}">History</button><button class="btn sm" data-wf="${w.commodity_id}:${w.market_id}">Forecast</button><button class="btn sm bad" data-del="${w.id}">Remove</button>`)}</td></tr>`).join("")}</tbody></table></div>` : '<div class="empty">Nothing on your watchlist yet. Add a commodity above.</div>'}</section>`;
       $("#w-form").onsubmit = async (e) => { e.preventDefault(); try { const r = await api("/api/watchlist", { method: "POST", body: { commodity_id: +$("#w-c").value, market_id: +$("#w-m").value, direction: $("#w-d").value, target_price: +$("#w-p").value } }); toast("Added to watchlist"); render(r.items); refreshBell(); } catch (er) { toast(er.message); } };
       $$("[data-del]", page).forEach((b) => (b.onclick = async () => { const r = await api(`/api/watchlist/${b.dataset.del}`, { method: "DELETE" }); render(r.items); refreshBell(); }));
+      $$("[data-wh]", page).forEach((b) => (b.onclick = () => { const [c, m] = b.dataset.wh.split(":").map(Number); S.sel.c = c; S.sel.m = m; lsSet("selC", c); go("commodity"); }));
+      $$("[data-wf]", page).forEach((b) => (b.onclick = () => { const [c, m] = b.dataset.wf.split(":").map(Number); S.sel.c = c; S.sel.m = m; lsSet("selC", c); lsSet("selM", m); go("forecast"); }));
     };
     render((await api("/api/watchlist")).items);
   }
 
-  // ------------------------------------------------------------------ vendor reports
-  async function pageReports(page) {
-    const isVendor = S.user.role === "supplier";
-    const d = await api("/api/reports");
-    const mk = S.meta.markets.find((m) => m.id === S.user.market_id);
-    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Crowdsourced market data</div><h1>Vendor Reports</h1><p>${isVendor ? `Report today's price at your stall in ${esc(mk ? mk.name : "your market")}. The system checks it against the model's expected price before the market office approves it onto the board.` : "Vendors' price reports, each checked against the model's expected price for that day. Approved reports are written to the price table as vendor-sourced data."}</p></div></div>
-      ${isVendor ? `<section class="card"><form id="r-form" class="form-grid">
-        <label class="field">Commodity<select id="r-c">${commodityOptions(S.sel.c)}</select></label>
-        <label class="field">Low (₱)<input id="r-lo" type="number" step="0.25" min="0.25" required></label>
-        <label class="field">Average (₱)<input id="r-avg" type="number" step="0.25" min="0.25" required></label>
-        <label class="field">High (₱)<input id="r-hi" type="number" step="0.25" min="0.25" required></label>
-        <button class="btn primary" type="submit">Submit report</button></form><div id="r-check" class="note-box" style="margin-top:12px">Enter an average price to see the model's check.</div></section>` : ""}
-      <section class="card"><div class="card-head"><h2>${isVendor ? "My reports" : "Review queue"}</h2><span class="pill accent">${d.items.filter((r) => r.status === "pending").length} pending</span></div>
-        ${d.items.length ? `<div class="table-wrap"><table><thead><tr><th>For date</th>${isVendor ? "" : "<th>Vendor</th>"}<th>Commodity</th><th>Market</th><th class="n">Low–High</th><th class="n">Average</th><th class="n">Model expected</th><th class="n">z</th><th>Check</th><th>Status</th>${isVendor ? "" : "<th></th>"}</tr></thead><tbody>
-        ${d.items.map((r) => `<tr><td class="small num" style="white-space:nowrap">${r.date}</td>${isVendor ? "" : `<td class="small">${esc(r.reporter)}</td>`}<td><strong>${esc(r.commodity)}</strong></td><td>${r.market}</td><td class="n num">${fmt(r.price_low)}–${fmt(r.price_high)}</td><td class="n num"><strong>${peso(r.price_avg)}</strong></td><td class="n num">${peso(r.expected_price)}</td><td class="n num">${fmt(r.z_score, 1)}</td><td>${verdictPill(r.verdict)}</td><td>${statusPill(r.status)}${r.note ? `<div class="small muted">${esc(r.note)}</div>` : ""}</td>
-          ${isVendor ? "" : `<td class="n">${r.status === "pending" ? `<button class="btn sm good" data-rv="${r.id}" data-d="approved">Approve</button> <button class="btn sm bad" data-rv="${r.id}" data-d="rejected">Reject</button>` : ""}</td>`}</tr>`).join("")}</tbody></table></div>` : `<div class="empty">${isVendor ? "You haven't submitted any reports yet." : "No vendor reports yet. Sign in as the vendor account to submit one."}</div>`}</section>`;
-    if (isVendor) {
-      let timer;
-      const check = () => { clearTimeout(timer); const v = +$("#r-avg").value; if (!v) return; timer = setTimeout(async () => { try { const r = await api(`/api/reports/validate?commodity_id=${$("#r-c").value}&price_avg=${v}`); $("#r-check").innerHTML = `${verdictPill(r.verdict)} Model expects about <strong>${peso(r.expected)}</strong> for ${fmtDate(r.date)}. Your price is ${fmt(Math.abs(r.z), 1)} standard deviations ${r.z > 0 ? "above" : "below"} that.${r.verdict !== "consistent" ? " Double-check before submitting; unusual reports get a closer look." : ""}`; } catch (e) { $("#r-check").textContent = e.message; } }, 250); };
-      $("#r-avg").oninput = check; $("#r-c").onchange = check;
-      $("#r-form").onsubmit = async (e) => { e.preventDefault(); try { const r = await api("/api/reports", { method: "POST", body: { commodity_id: +$("#r-c").value, price_low: +$("#r-lo").value, price_avg: +$("#r-avg").value, price_high: +$("#r-hi").value } }); toast(`Report submitted (${r.validation.verdict})`); route(); } catch (er) { toast(er.message); } };
-    } else {
-      $$("[data-rv]", page).forEach((b) => (b.onclick = async () => { await api(`/api/reports/${b.dataset.rv}/review`, { method: "POST", body: { decision: b.dataset.d } }); toast(`Report ${b.dataset.d}`); refreshBell(); route(); }));
-    }
-  }
-
   // ------------------------------------------------------------------ models (CRISP-DM)
+  const MODEL_INFO = {
+    MA: ["Moving average", "Mean of the last 7 days", "Legacy v1 model, kept as a simple reference"],
+    LR: ["Linear trend", "Least-squares line through the last 60 days", "Legacy v1 model"],
+    HW: ["Holt-Winters exponential smoothing", "Damped additive trend with weekly seasonality; smoothing parameters chosen by grid search for each series", "Series with a clear weekly or seasonal rhythm"],
+    GBM: ["Gradient-boosted trees (scikit-learn)", "One global model across all series; daily log-returns from momentum, volatility, typhoons, holidays and last year's seasonal move; multi-day forecasts are recursive", "Shared patterns across commodities and markets"],
+    ENS: ["Inverse-MAPE ensemble", "Weighted average of the best three models for the series; weights come from an earlier validation window", "Combines strengths when no single model dominates"],
+    NAIVE: ["Naive baseline", "Tomorrow's price equals today's", "The bar every model must beat"],
+  };
   async function pageModels(page) {
     const d = await api("/api/models");
     const lb = d.leaderboard, best = lb.filter((l) => l.model !== "NAIVE").reduce((a, b) => (a.mape < b.mape ? a : b));
     const names = ["MA", "LR", "HW", "GBM", "ENS", "NAIVE"];
-    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">CRISP-DM · modeling &amp; evaluation</div><h1>Forecasting Models</h1><p>${d.n_series} series (${S.meta.commodities.length} commodities × ${S.meta.markets.length} markets), ${fmt(d.n_observations, 0)} daily observations. Trained ${esc(d.trained_at.replace("T", " "))} in ${d.train_seconds}s.</p></div>
-      ${S.user.role === "admin" ? '<button class="btn primary" id="retrain">Retrain models</button>' : ""}</div>
+    let cFilter = 0, mFilter = 0;
+    const perModel = Object.fromEntries(names.map((k) => [k, d.series.filter((s) => s.model === k).length]));
+    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">CRISP-DM · modeling &amp; evaluation</div><h1>Forecasting Models</h1><p>${d.n_series} series (commodity × market), ${fmt(d.n_observations, 0)} daily observations. Trained ${esc(d.trained_at.replace("T", " "))} on data to ${fmtDate(d.as_of)}, in ${d.train_seconds}s.${d.stale ? ' <span class="pill warn">stale: newer data since training</span>' : ' <span class="pill good">current</span>'}</p></div>
+      ${isAdmin() ? '<button class="btn primary" id="retrain">Retrain models</button>' : ""}</div>
       <section class="kpis">
         <div class="kpi hero"><span class="eyebrow">Best model</span><span class="v" style="font-size:1.2rem">${esc(best.label)}</span><span class="sub">${fmt(best.mape)}% MAPE · ${pctTxt(best.skill)} vs naive</span></div>
         <div class="kpi"><span class="eyebrow">Holdout</span><span class="v">${d.backtest_days} days</span><span class="sub">${shortDate(d.backtest_dates[0])} – ${shortDate(d.backtest_dates[d.backtest_dates.length - 1])}</span></div>
         <div class="kpi"><span class="eyebrow">GBM training rows</span><span class="v">${fmt(d.gbm.n_train_rows, 0)}</span><span class="sub">${d.gbm.n_features} features · ${d.gbm.n_iter} boosting rounds</span></div>
         <div class="kpi"><span class="eyebrow">Interval coverage</span><span class="v">${fmt(lb.find((l) => l.model === best.model).coverage, 0)}%</span><span class="sub">target 80%, ${best.model}</span></div>
       </section>
+      <section class="card"><div class="card-head"><div><h2>Model information</h2><p>What each model is, and how many series it is the best model for</p></div></div><div class="table-wrap"><table><thead><tr><th>Model</th><th>Algorithm</th><th>Used for</th><th class="n">MAPE</th><th class="n">Best for series</th></tr></thead><tbody>
+        ${names.map((k) => { const l = lb.find((x) => x.model === k); return `<tr><td><strong>${esc(MODEL_INFO[k][0])}</strong><div class="muted small mono">${k}</div></td><td class="small">${esc(MODEL_INFO[k][1])}</td><td class="small">${esc(MODEL_INFO[k][2])}</td><td class="n num">${l ? fmt(l.mape) + "%" : "–"}</td><td class="n num">${perModel[k] || 0}</td></tr>`; }).join("")}</tbody></table></div></section>
+      <section class="card"><div class="card-head"><div><h2>Series performance</h2><p>Best model, holdout accuracy and training status for each commodity and market</p></div><div class="toolbar">
+        <select class="input" id="ms-c" aria-label="Commodity"><option value="0">All commodities</option>${S.meta.commodities.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`).join("")}</select>
+        <select class="input" id="ms-m" aria-label="Market"><option value="0">All markets</option>${S.meta.markets.map((m) => `<option value="${m.id}">${esc(m.code)}</option>`).join("")}</select></div></div>
+        <div class="table-wrap"><table><thead><tr><th>Commodity</th><th>Market</th><th>Best model</th><th class="n">MAE</th><th class="n">RMSE</th><th class="n">MAPE</th><th class="n">Coverage</th><th>Status</th></tr></thead><tbody id="ms-body"></tbody></table></div></section>
       <section class="grid g-main">
         <div class="card"><div class="card-head"><div><h2>Leaderboard</h2><p>Average over all ${d.n_series} series on the holdout. Lower MAPE is better.</p></div></div><div class="table-wrap"><table><thead><tr><th>Model</th><th class="n">MAPE</th><th class="n">Median</th><th class="n">MAE</th><th class="n">RMSE</th><th class="n">Coverage</th><th class="n">Skill vs naive</th><th class="n">Series won</th></tr></thead><tbody>
           ${[...lb].sort((a, b) => a.mape - b.mape).map((l) => `<tr><td><strong>${esc(l.label)}</strong> <span class="muted small">${l.model}</span> ${l.model === best.model ? '<span class="pill good">best</span>' : ""}</td><td class="n num">${fmt(l.mape)}%</td><td class="n num">${fmt(l.median_mape)}%</td><td class="n num">${peso(l.mae)}</td><td class="n num">${peso(l.rmse)}</td><td class="n num">${l.coverage == null ? "–" : fmt(l.coverage, 0) + "%"}</td><td class="n">${l.model === "NAIVE" ? '<span class="muted">baseline</span>' : `<span class="pill ${l.skill > 0 ? "good" : "bad"}">${pctTxt(l.skill)}</span>`}</td><td class="n num">${l.wins ?? "–"}</td></tr>`).join("")}</tbody></table></div></div>
@@ -785,8 +1478,19 @@
           ${d.by_category.map((r) => { const b = Math.min(...names.map((n) => r[n])); return `<tr><td>${esc(r.category)}</td>${names.map((n) => `<td class="n num"><span class="${r[n] === b ? "cell-best" : ""}" style="padding:2px 5px">${fmt(r[n])}</span></td>`).join("")}</tr>`; }).join("")}</tbody></table></div></div>
         <div class="card"><div class="card-head"><div><h2>What drives the GBM</h2><p>Permutation importance on the holdout days: how much error rises when a feature is shuffled</p></div></div><div class="chart tall"><canvas id="m-fi"></canvas></div></div>
       </section>
-      <section class="card"><div class="card-head"><h2>CRISP-DM lifecycle</h2><p>How the models were built, in order</p></div><div class="grid g3">
+      <section class="card"><div class="card-head"><div><h2>Training history</h2><p>The model in use, and each retraining recorded in the audit trail</p></div></div><div class="table-wrap"><table><thead><tr><th>Trained</th><th>By</th><th class="n">Duration</th><th>Data up to</th><th class="n">Series</th><th>Best model</th><th>Status</th></tr></thead><tbody>
+        ${d.training.map((t) => `<tr><td class="small num">${esc(t.at.replace("T", " "))}</td><td>${esc(t.by)}</td><td class="n num">${t.seconds == null ? "–" : t.seconds + "s"}</td><td class="small">${t.data_as_of ? fmtDate(t.data_as_of) : "–"}</td><td class="n num">${t.series ?? "–"}</td><td class="small">${t.best ? esc(t.best) : "–"}</td><td>${t.current ? '<span class="pill good">in use</span>' : '<span class="pill">replaced</span>'}</td></tr>`).join("")}</tbody></table></div></section>
+      <section class="card"><div class="card-head"><div><h2>CRISP-DM lifecycle</h2><p>How the models were built, in order</p></div></div><div class="grid g3">
         ${d.crisp_dm.map((p, i) => `<div><div class="eyebrow">Step ${i + 1}</div><h3 style="margin:2px 0 4px">${esc(p.phase)}</h3><p class="small muted" style="margin:0">${esc(p.text)}</p></div>`).join("")}</div></section>`;
+    const drawSeries = () => {
+      const rows = d.series.filter((s) => (!cFilter || s.commodity_id === cFilter) && (!mFilter || s.market_id === mFilter));
+      $("#ms-body").innerHTML = rows.length ? rows.slice(0, 250).map((s) => `<tr><td><strong>${esc(s.commodity)}</strong></td><td>${esc(s.market)}</td><td><span class="pill">${esc(s.label)}</span></td><td class="n num">${peso(s.mae)}</td><td class="n num">${peso(s.rmse)}</td><td class="n num">${fmt(s.mape, 2)}%</td><td class="n num">${fmt(s.coverage, 0)}%</td><td>${s.status === "current" ? '<span class="pill good">current</span>' : '<span class="pill warn">stale</span>'}</td></tr>`).join("")
+        + (rows.length > 250 ? `<tr><td colspan="8" class="small muted">Showing 250 of ${rows.length} series. Narrow the filters to see more.</td></tr>` : "")
+        : '<tr><td colspan="8" class="empty">No series match.</td></tr>';
+    };
+    drawSeries();
+    $("#ms-c").onchange = (e) => { cFilter = +e.target.value; drawSeries(); };
+    $("#ms-m").onchange = (e) => { mFilter = +e.target.value; drawSeries(); };
     const sorted = [...lb].sort((a, b) => a.mape - b.mape);
     const o = baseOptions((v) => fmt(v, 1) + "%");
     o.interaction = { mode: "nearest", intersect: true, axis: "x" };
@@ -829,7 +1533,7 @@
       $("#adm-svg").innerHTML = `
         <g class="seg-path" data-k="prelim" tabindex="0" role="button" aria-label="Preliminary phase"><rect x="130" y="8" width="140" height="44" rx="22" fill="${cur === "prelim" ? "var(--accent)" : "var(--surface-2)"}" stroke="var(--line)"/><text x="200" y="35" text-anchor="middle" font-size="13" font-weight="700" fill="${cur === "prelim" ? "var(--on-accent)" : "var(--fg)"}">Preliminary</text></g>
         <line x1="200" y1="52" x2="200" y2="${240 - 165}" stroke="var(--line)" stroke-width="2"/>
-        ${ring.map((k, i) => { const on = k === cur, [x, y] = lab(i); return `<g class="seg-path" data-k="${k}" tabindex="0" role="button" aria-label="${esc(P[k].title)}"><path d="${arc(i)}" fill="${on ? "var(--accent)" : "var(--side-bg)"}" stroke="var(--surface)" stroke-width="2"/><text x="${x}" y="${y - 3}" text-anchor="middle" font-size="17" font-weight="800" fill="${on ? "var(--on-accent)" : "#fff"}">${short[k][0]}</text><text x="${x}" y="${y + 13}" text-anchor="middle" font-size="9.5" fill="${on ? "var(--on-accent)" : "#b9d1c6"}">${short[k][1]}</text></g>`; }).join("")}
+        ${ring.map((k, i) => { const on = k === cur, [x, y] = lab(i); return `<g class="seg-path" data-k="${k}" tabindex="0" role="button" aria-label="${esc(P[k].title)}"><path d="${arc(i)}" fill="${on ? "var(--accent)" : "var(--hero-bg)"}" stroke="var(--surface)" stroke-width="2"/><text x="${x}" y="${y - 3}" text-anchor="middle" font-size="17" font-weight="800" fill="${on ? "var(--on-accent)" : "var(--hero-fg)"}">${short[k][0]}</text><text x="${x}" y="${y + 13}" text-anchor="middle" font-size="9.5" fill="${on ? "var(--on-accent)" : "var(--hero-muted)"}">${short[k][1]}</text></g>`; }).join("")}
         <g class="seg-path" data-k="RM" tabindex="0" role="button" aria-label="Requirements Management"><circle cx="200" cy="240" r="70" fill="${cur === "RM" ? "var(--accent)" : "var(--surface-2)"}" stroke="var(--line)"/><text x="200" y="236" text-anchor="middle" font-size="12" font-weight="700" fill="${cur === "RM" ? "var(--on-accent)" : "var(--fg)"}">Requirements</text><text x="200" y="252" text-anchor="middle" font-size="12" font-weight="700" fill="${cur === "RM" ? "var(--on-accent)" : "var(--fg)"}">Management</text></g>`;
       $$("#adm-svg .seg-path").forEach((g) => { const sel = () => { cur = g.dataset.k; lsSet("admPhase", cur); drawWheel(); drawPanel(); }; g.onclick = sel; g.onkeydown = (e) => (e.key === "Enter" || e.key === " ") && (e.preventDefault(), sel()); });
     };
@@ -853,43 +1557,124 @@
       $("#adm-panel").innerHTML = `<div class="eyebrow">${esc(p.name)}</div><h2>${esc(p.title)}</h2><p class="muted" style="margin:6px 0 0">${esc(p.summary)}</p>${b}`;
     };
     drawWheel(); drawPanel();
+    page.insertAdjacentHTML("beforeend", systemView(d.system, P.D.stack));
   }
 
-  // ------------------------------------------------------------------ dataset
+  // ------------------------------------------------------------------ dataset: quality, upload, raw / cleaned / processed
   async function pageDataset(page) {
     const d = await api("/api/dataset");
-    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Synthetic data</div><h1>Bagsakan Price Dataset</h1><p>Simulated daily wholesale prices built from harvest seasons, typhoons, holidays, policy and disease events, market-specific supply patterns and noise. Real market names, synthetic numbers. Regenerate with <span class="mono">python data/generate_bagsakan_dataset.py</span>.</p></div>
-      ${DEMO ? "" : '<a class="btn primary" href="/api/export.csv">Download full CSV</a>'}</div>
-      <section class="kpis"><div class="kpi hero"><span class="eyebrow">Rows</span><span class="v">${fmt(d.rows, 0)}</span><span class="sub">one per market × commodity × day</span></div>
-        <div class="kpi"><span class="eyebrow">Period</span><span class="v" style="font-size:1.1rem">${shortDate(d.start)} – ${shortDate(d.end)}</span><span class="sub">${S.meta.n_days} days</span></div>
-        <div class="kpi"><span class="eyebrow">Coverage</span><span class="v">${d.markets} × ${d.commodities}</span><span class="sub">markets × commodities</span></div>
-        <div class="kpi"><span class="eyebrow">Events</span><span class="v">${d.events.length}</span><span class="sub">typhoons, holidays, policy, disease</span></div></section>
+    const t = d.totals, admin = isAdmin();
+    const uploads = admin ? (await api("/api/dataset/uploads")).items : [];
+    let view = lsGet("dsView", "raw");
+    const lastUpload = uploads[0] || null;
+    const detail = lastUpload ? await api(`/api/dataset/uploads/${lastUpload.id}`) : null;
+    const completeness = d.quality[4];
+    const sourceRows = d.sources.map((s) => `<tr><td>${esc(s.source)}</td><td class="n num">${fmt(s.n, 0)}</td><td class="n num">${fmt((s.n / t.records) * 100, 1)}%</td></tr>`).join("");
+    const sampleTable = (rows, cols) => `<div class="table-wrap"><table><thead><tr>${cols.map((c) => `<th${c.n ? ' class="n"' : ""}>${esc(c.label)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${cols.map((c) => `<td${c.n ? ' class="n num"' : ""} style="white-space:nowrap">${c.f ? c.f(r) : esc(r[c.k] ?? "–")}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
+    const viewBody = () => {
+      if (view === "processed") return `<dl class="kv"><dt>Markets in analytics</dt><dd>${d.processed.markets}</dd><dt>Commodities in analytics</dt><dd>${d.processed.commodities}</dd><dt>Series (commodity × market)</dt><dd>${d.processed.series}</dd><dt>Days with full coverage</dt><dd>${d.processed.days}</dd>
+        <dt>Forecast horizon</dt><dd>${d.processed.horizon} days</dd><dt>Holdout</dt><dd>${d.processed.backtest_days} days</dd><dt>Features (GBM)</dt><dd class="mono small">${d.processed.features.map((f) => esc(f)).join(", ")}</dd>
+        <dt>Transforms</dt><dd>Prices log-transformed; daily log-returns; volume and typhoon signals aligned to the same day; holidays and events as flags</dd></dl>
+        <p class="small muted" style="margin-top:12px">Processed data is the cube the analytics read. Series that are not in analytics are excluded until their history is complete.</p>`;
+      if (view === "cleaned") {
+        if (detail) return `<p class="small muted">Cleaned rows from the latest upload, ${esc(detail.filename)}: normalised codes, validated prices, duplicates removed. First ${detail.cleaned.length} shown.</p>` +
+          sampleTable(detail.cleaned, [{ k: "date", label: "Date" }, { k: "market", label: "Market" }, { k: "commodity", label: "Commodity" }, { k: "price_low", label: "Low", n: 1, f: (r) => fmt(r.price_low) }, { k: "price_high", label: "High", n: 1, f: (r) => fmt(r.price_high) }, { k: "price_avg", label: "Average", n: 1, f: (r) => fmt(r.price_avg) }, { k: "volume_kg", label: "Volume kg", n: 1, f: (r) => (r.volume_kg == null ? "–" : fmt(r.volume_kg, 0)) }]);
+        return `<p class="small muted">Stored prices after validation (sample of the latest day). Uploads show their own cleaned rows here.</p>` + sampleTable(d.sample.slice(0, 40), [{ k: "date", label: "Date" }, { k: "market", label: "Market" }, { k: "commodity", label: "Commodity" }, { k: "price_low", label: "Low", n: 1, f: (r) => fmt(r.price_low) }, { k: "price_high", label: "High", n: 1, f: (r) => fmt(r.price_high) }, { k: "price_avg", label: "Average", n: 1, f: (r) => fmt(r.price_avg) }, { k: "volume_kg", label: "Volume kg", n: 1, f: (r) => (r.volume_kg == null ? "–" : fmt(r.volume_kg, 0)) }]);
+      }
+      if (detail) return `<p class="small muted">Raw file as uploaded: ${esc(detail.filename)} (first ${detail.raw_head.length - 1} lines).</p><pre class="raw-view">${esc(detail.raw_head.join("\n"))}</pre>`;
+      return `<p class="small muted">No upload yet. Showing the stored price table as it was loaded (synthetic dataset, first rows of the latest day). Upload a CSV to see the raw file here.</p><pre class="raw-view">${esc("date,market_code,commodity_code,price_low,price_high,price_avg,retail_price,volume_kg,typhoon_signal,typhoon_name,is_holiday,event\n" + d.sample.slice(0, 8).map((r) => [r.date, r.market, r.commodity_code, r.price_low, r.price_high, r.price_avg, r.retail_price, r.volume_kg, r.typhoon_signal, "", "", r.event || ""].join(",")).join("\n"))}</pre>`;
+    };
+    page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Data · quality and processing</div><h1>Dataset</h1><p>What the analytics read: the price table, its completeness, and how uploads are checked before they are added. The current data is synthetic; uploads from real sources go through the same checks.</p></div>
+      <div class="toolbar">${DEMO ? "" : '<a class="btn" href="/api/export.csv">Export CSV</a>'}</div></div>
+      <section class="kpis">
+        <div class="kpi hero"><span class="eyebrow">Total records</span><span class="v">${fmt(t.records, 0)}</span><span class="sub">one per market × commodity × day</span></div>
+        <div class="kpi"><span class="eyebrow">Period</span><span class="v" style="font-size:1.05rem">${fmtDate(t.start)} – ${fmtDate(t.end)}</span><span class="sub">${t.days} days with prices</span></div>
+        <div class="kpi"><span class="eyebrow">Markets</span><span class="v">${t.markets_in_analytics}<span class="muted" style="font-size:1rem"> / ${t.markets}</span></span><span class="sub">in analytics / registered</span></div>
+        <div class="kpi"><span class="eyebrow">Commodities</span><span class="v">${t.commodities_in_analytics}<span class="muted" style="font-size:1rem"> / ${t.commodities}</span></span><span class="sub">in analytics / registered</span></div>
+        <div class="kpi"><span class="eyebrow">Completeness</span><span class="v">${fmt(completeness.pct, 1)}%</span><span class="sub">cells with a price in the cube</span></div></section>
+      <section class="grid g2">
+        <div class="card"><div class="card-head"><h2>Data quality summary</h2></div><div class="table-wrap"><table><thead><tr><th>Check</th><th class="n">Result</th><th class="n">Share</th></tr></thead><tbody>
+          ${d.quality.slice(0, 4).map((q) => `<tr><td>${esc(q.check)}${q.note ? `<div class="muted small">${esc(q.note)}</div>` : ""}</td><td class="n num">${fmt(q.value, 0)}</td><td class="n num">${q.pct == null ? "–" : fmt(q.pct, 2) + "%"}</td></tr>`).join("")}
+          </tbody></table></div></div>
+        <div class="card"><div class="card-head"><h2>Data information</h2></div><dl class="kv"><dt>Data source</dt><dd>${esc(d.sources.map((s) => s.source).join(", "))} · data/bagsakan_prices.csv (generated by data/generate_bagsakan_dataset.py)</dd>
+          <dt>Date coverage</dt><dd>${fmtDate(t.start)} → ${fmtDate(t.end)} (${t.days} days)</dd><dt>Number of markets</dt><dd>${t.markets} registered · ${t.markets_in_analytics} in analytics</dd>
+          <dt>Number of commodities</dt><dd>${t.commodities} registered · ${t.commodities_in_analytics} in analytics</dd><dt>Total records</dt><dd>${fmt(t.records, 0)}</dd></dl>
+          <div class="table-wrap" style="margin-top:12px"><table><thead><tr><th>Source</th><th class="n">Records</th><th class="n">Share</th></tr></thead><tbody>${sourceRows}</tbody></table></div></div>
+      </section>
+      ${admin ? `<section class="card"><div class="card-head"><div><h2>Upload dataset</h2><p>CSV with the columns date, market_code, commodity_code, price_low, price_high, price_avg (volume_kg, retail_price, typhoon_signal, typhoon_name, is_holiday and event are optional). Each row is checked before anything is saved. Existing rows are never overwritten.</p></div></div>
+        <div class="toolbar"><input type="file" id="ds-file" accept=".csv,text/csv" aria-label="CSV file"><button class="btn" id="ds-validate" disabled>Validate file</button></div>
+        <div id="ds-summary"></div></section>` : ""}
+      <section class="card"><div class="card-head"><div><h2>Data views</h2><p>${lastUpload ? `Latest upload: ${esc(lastUpload.filename)}` : "Raw, cleaned and processed views of the data"}</p></div>
+        ${rangeSeg("ds-view", view, [["raw", "Raw"], ["cleaned", "Cleaned"], ["processed", "Processed"]])}</div><div id="ds-body">${viewBody()}</div></section>
+      ${admin && uploads.length ? `<section class="card"><div class="card-head"><h2>Upload history</h2></div><div class="table-wrap"><table><thead><tr><th>When</th><th>File</th><th>By</th><th class="n">Rows</th><th class="n">Rejected</th><th class="n">Duplicates</th><th class="n">Imported</th></tr></thead><tbody>
+        ${uploads.map((u) => `<tr><td class="small num">${esc(u.uploaded_at.replace("T", " "))}</td><td>${esc(u.filename)}</td><td>${esc(u.by || "–")}</td><td class="n num">${u.summary.rows}</td><td class="n num">${u.summary.rejected}</td><td class="n num">${u.summary.duplicates}</td><td class="n num">${u.n_imported}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
       <section class="grid g2">
         <div class="card"><div class="card-head"><h2>Columns</h2></div><div class="table-wrap"><table><tbody>${d.columns.map((c) => `<tr><td class="mono small">${c.name}</td><td class="small">${esc(c.desc)}</td></tr>`).join("")}</tbody></table></div></div>
-        <div class="card"><div class="card-head"><h2>Markets</h2></div><div class="list">${S.meta.markets.map((m) => `<div class="list-row"><span class="pill info">${m.code}</span><div class="grow"><div class="t">${esc(m.name)}</div><div class="muted small">${esc(m.city)} · ${esc(m.region)}</div><div class="small">${esc(m.note)}</div></div></div>`).join("")}</div></div>
+        <div class="card"><div class="card-head"><h2>Markets</h2></div><div class="list">${S.meta.markets.map((m) => `<div class="list-row"><span class="pill info">${m.code}</span><div class="grow"><div class="t">${esc(m.name)}</div><div class="muted small">${esc(m.municipality || m.city)} · ${esc(m.province || m.region)}</div><div class="small">${esc(m.note)}</div></div></div>`).join("")}</div></div>
       </section>
-      <section class="card"><div class="card-head"><h2>Simulated events</h2></div><div class="table-wrap"><table><thead><tr><th>Event</th><th>Type</th><th>From</th><th>To</th><th class="n">Peak impact</th><th>Affects</th></tr></thead><tbody>${d.events.map((e) => `<tr><td><strong class="small">${esc(e.name)}</strong></td><td><span class="pill ${e.type === "typhoon" ? "info" : e.type === "holiday" ? "accent" : "warn"}">${e.type}</span></td><td class="small">${e.start_date}</td><td class="small">${e.end_date}</td><td class="n">${chg(e.peak_impact_pct, 0)}</td><td class="small muted">${esc(e.targets.replace(/\|/g, ", "))}</td></tr>`).join("")}</tbody></table></div></section>
-      <section class="card"><div class="card-head"><h2>Sample rows · ${fmtDate(d.end)}</h2></div><div class="table-wrap"><table><thead><tr><th>Date</th><th>Market</th><th>Commodity</th><th class="n">Low</th><th class="n">High</th><th class="n">Avg</th><th class="n">Retail</th><th class="n">Volume kg</th><th class="n">Signal</th><th>Event</th></tr></thead><tbody>${d.sample.map((r) => `<tr><td class="small">${r.date}</td><td>${r.market}</td><td class="small">${esc(r.commodity)}</td><td class="n num">${fmt(r.price_low)}</td><td class="n num">${fmt(r.price_high)}</td><td class="n num"><strong>${fmt(r.price_avg)}</strong></td><td class="n num">${fmt(r.retail_price, 0)}</td><td class="n num">${fmt(r.volume_kg, 0)}</td><td class="n num">${r.typhoon_signal}</td><td class="small muted">${esc(r.event)}</td></tr>`).join("")}</tbody></table></div></section>`;
+      <section class="card"><div class="card-head"><h2>Simulated events</h2></div><div class="table-wrap"><table><thead><tr><th>Event</th><th>Type</th><th>From</th><th>To</th><th class="n">Peak impact</th><th>Affects</th></tr></thead><tbody>${d.events.map((e) => `<tr><td><strong class="small">${esc(e.name)}</strong></td><td><span class="pill ${e.type === "typhoon" ? "info" : e.type === "holiday" ? "good" : ""}">${esc(e.type)}</span></td><td class="small num">${e.start_date}</td><td class="small num">${e.end_date}</td><td class="n num">${e.peak_impact_pct == null ? "–" : chg(e.peak_impact_pct, 0)}</td><td class="small">${esc(e.targets || "all")}${e.regions ? ` · ${esc(e.regions)}` : ""}</td></tr>`).join("")}</tbody></table></div></section>`;
+    bindSeg("ds-view", (v) => { view = v; lsSet("dsView", v); $("#ds-body").innerHTML = viewBody(); });
+    if (admin) {
+      let parsed = null;
+      $("#ds-file").onchange = () => { parsed = null; $("#ds-validate").disabled = !$("#ds-file").files.length; $("#ds-summary").innerHTML = ""; };
+      $("#ds-validate").onclick = async () => {
+        const f = $("#ds-file").files[0];
+        if (!f) return;
+        if (f.size > 5_000_000) return toast("The file is larger than 5 MB");
+        const content = await f.text();
+        try {
+          const r = await api("/api/dataset/upload", { method: "POST", body: { filename: f.name, content, commit: false } });
+          parsed = { filename: f.name, content, summary: r.summary };
+          const s = r.summary;
+          $("#ds-summary").innerHTML = `<div class="kpis" style="margin-top:12px">
+            <div class="kpi"><span class="eyebrow">Rows in file</span><span class="v">${fmt(s.rows, 0)}</span><span class="sub">${s.columns.length} columns recognised</span></div>
+            <div class="kpi hero"><span class="eyebrow">To import</span><span class="v">${fmt(s.to_import, 0)}</span><span class="sub">valid and not yet in the dataset</span></div>
+            <div class="kpi"><span class="eyebrow">Rejected</span><span class="v">${fmt(s.rejected, 0)}</span><span class="sub">${fmt(s.duplicates, 0)} duplicates in file</span></div>
+            <div class="kpi"><span class="eyebrow">Already in dataset</span><span class="v">${fmt(s.already_in_dataset, 0)}</span><span class="sub">kept as they are</span></div></div>
+            <p class="small muted">Date range: ${s.date_range ? s.date_range[0] + " to " + s.date_range[1] : "–"} · markets: ${esc(s.markets.join(", ") || "–")} · commodities: ${esc(s.commodities.join(", ") || "–")}</p>
+            <div class="table-wrap"><table><thead><tr><th>Column</th><th class="n">Missing</th><th class="n">Share</th></tr></thead><tbody>${s.columns.map((c) => `<tr><td class="mono small">${esc(c)}</td><td class="n num">${fmt(s.missing[c], 0)}</td><td class="n num">${fmt(s.missing_pct[c], 2)}%</td></tr>`).join("")}</tbody></table></div>
+            ${s.errors.length ? `<details style="margin-top:10px"><summary>${s.errors_total} row(s) not imported · first ${s.errors_shown} shown</summary><div class="table-wrap"><table><thead><tr><th class="n">Line</th><th>Reason</th></tr></thead><tbody>${s.errors.map((e) => `<tr><td class="n num">${e.line}</td><td class="small">${esc(e.reason)}</td></tr>`).join("")}</tbody></table></div></details>` : ""}
+            <div class="toolbar" style="margin-top:12px"><button class="btn primary" id="ds-import" ${s.to_import ? "" : "disabled"}>Import ${fmt(s.to_import, 0)} new row(s)</button></div>`;
+          $("#ds-import") && ($("#ds-import").onclick = async () => {
+            try { const res = await api("/api/dataset/upload", { method: "POST", body: { filename: parsed.filename, content: parsed.content, commit: true } }); toast(`${res.summary.imported} row(s) imported`); route(); }
+            catch (e) { toast(e.message); }
+          });
+        } catch (e) { $("#ds-summary").innerHTML = `<p class="note-box">${esc(e.message)}</p>`; }
+      };
+    }
   }
 
   // ------------------------------------------------------------------ users / audit / profile
   async function pageUsers(page) {
+    const markets = await catalogMarkets();
     const render = (items) => {
-      page.innerHTML = `<div class="page-head"><div><h1>Users</h1><p>Admins, store owners and bagsakan vendors. A vendor account is tied to one market.</p></div></div>
+      page.innerHTML = `<div class="page-head"><div><h1>Users</h1><p>Market administrators, bagsakan vendors and market price monitors. A vendor account is tied to one bagsakan market and can only submit prices and record arrivals there.</p></div></div>
         <section class="card"><form id="u-form" class="form-grid">
           <label class="field">Username<input id="u-n" required></label><label class="field">Display name<input id="u-d"></label>
           <label class="field">Password<input id="u-p" type="password" minlength="6" required></label>
-          <label class="field">Role<select id="u-r"><option value="store_owner">Store Owner</option><option value="supplier">Bagsakan Vendor</option><option value="admin">Admin</option></select></label>
-          <label class="field">Market (vendors)<select id="u-m">${marketOptions(1)}</select></label><button class="btn primary">Create account</button></form></section>
-        <section class="card"><div class="table-wrap"><table><thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Market</th></tr></thead><tbody>${items.map((u) => `<tr><td class="mono">${esc(u.username)}</td><td>${esc(u.display_name)}</td><td><span class="pill">${esc(u.role.replace("store_owner", "store owner").replace("supplier", "vendor"))}</span></td><td>${u.market || "–"}</td></tr>`).join("")}</tbody></table></div></section>`;
+          <label class="field">Role<select id="u-r"><option value="store_owner">${ROLE_LABEL.store_owner}</option><option value="supplier">${ROLE_LABEL.supplier}</option><option value="admin">${ROLE_LABEL.admin}</option></select></label>
+          <label class="field">Market (vendors)<select id="u-m">${mktOptions(markets.filter((m) => m.status === "active"), 0)}</select></label>
+          <button class="btn primary">Create account</button></form></section>
+        <section class="card"><div class="table-wrap"><table><thead><tr><th>Username</th><th>Name</th><th>Role</th><th>Market</th></tr></thead><tbody>${items.map((u) => `<tr><td class="mono">${esc(u.username)}</td><td>${esc(u.display_name)}</td><td><span class="pill">${esc(ROLE_LABEL[u.role] || u.role)}</span></td><td>${u.market || "–"}</td></tr>`).join("")}</tbody></table></div></section>`;
       $("#u-form").onsubmit = async (e) => { e.preventDefault(); try { const r = await api("/api/users", { method: "POST", body: { username: $("#u-n").value, display_name: $("#u-d").value, password: $("#u-p").value, role: $("#u-r").value, market_id: +$("#u-m").value } }); toast("Account created"); render(r.items); } catch (er) { toast(er.message); } };
     };
     render((await api("/api/users")).items);
   }
+
+  const AUDIT_CATS = [["all", "All activity"], ["auth", "Sign-in"], ["price", "Prices"], ["arrival", "Arrivals"], ["commodity", "Commodities"], ["market", "Markets"], ["alert", "Alerts"], ["report", "Reports"], ["dataset", "Dataset"], ["model", "Models"], ["user", "Users"], ["watchlist", "Watchlist"], ["profile", "Profile"]];
   async function pageAudit(page) {
     const d = await api("/api/audit");
-    page.innerHTML = `<div class="page-head"><div><h1>Audit Trail</h1><p>Every sign-in, price change, report decision and model retraining, with who did it and when.</p></div></div>
-      <section class="card"><div class="table-wrap"><table><thead><tr><th>When</th><th>User</th><th>Action</th><th>Detail</th></tr></thead><tbody>${d.items.map((a) => `<tr><td class="mono small">${esc(a.at.replace("T", " "))}</td><td>${esc(a.user || "system")}</td><td><span class="pill">${esc(a.action)}</span></td><td class="small">${esc(a.detail)}</td></tr>`).join("")}</tbody></table></div></section>`;
+    let cat = lsGet("auditCat", "all");
+    const draw = () => {
+      const rows = d.items.filter((a) => cat === "all" || a.action.startsWith(cat + "."));
+      $("#au-body").innerHTML = rows.length ? rows.map((a) => `<tr><td class="mono small" style="white-space:nowrap">${esc(a.at.replace("T", " "))}</td><td>${esc(a.user || "system")}</td><td><span class="pill">${esc(a.action)}</span></td><td class="small">${esc(a.detail)}</td></tr>`).join("") : '<tr><td colspan="4" class="empty">No activity in this category.</td></tr>';
+      $$("#au-cats .chip").forEach((b) => b.classList.toggle("on", b.dataset.v === cat));
+    };
+    page.innerHTML = `<div class="page-head"><div><h1>Audit Trail</h1><p>Every sign-in, price submission and verification, price correction, arrival, master-data change, alert rule, report, dataset upload and model retraining, with who did it and when.</p></div></div>
+      <section class="card"><div class="card-head"><div class="chips" id="au-cats">${AUDIT_CATS.map(([v, l]) => `<button class="chip" data-v="${v}">${l}</button>`).join("")}</div><span class="small muted">Latest 300 entries</span></div>
+        <div class="table-wrap"><table><thead><tr><th>When</th><th>User</th><th>Action</th><th>Detail</th></tr></thead><tbody id="au-body"></tbody></table></div></section>`;
+    $$("#au-cats .chip").forEach((b) => (b.onclick = () => { cat = b.dataset.v; lsSet("auditCat", cat); draw(); }));
+    draw();
   }
   async function pageProfile(page) {
     page.innerHTML = `<div class="page-head"><div><h1>My Profile</h1><p>Signed in as <span class="mono">${esc(S.user.username)}</span> (${esc(S.user.role_label)}).</p></div></div>
@@ -901,7 +1686,23 @@
     $("#p-form").onsubmit = async (e) => { e.preventDefault(); try { const r = await api("/api/profile", { method: "PUT", body: { display_name: $("#p-d").value, current_password: $("#p-c").value, new_password: $("#p-n").value } }); S.user = r.user; toast("Profile saved"); renderShell(); route(); } catch (er) { toast(er.message); } };
   }
 
+  // architecture: system views shown below the ADM wheel
+  function systemView(s, stack) {
+    return `<section class="card" style="margin-top:18px"><div class="card-head"><div><h2>System views</h2><p>How the system is built, how data moves through it, how the database is organised, and how the models are trained. Generated from the running system.</p></div></div>
+      <div class="grid g2"><div><h3>System architecture</h3><div class="layers">${s.layers.map((l, i) => `<div class="layer"><span class="eyebrow">Layer ${s.layers.length - i}</span><strong>${esc(l.name)}</strong><span class="small muted">${esc(l.detail)}</span></div>`).join("")}</div></div>
+        <div><h3>Data flow diagram</h3><ol class="flow">${s.dataflow.map((f) => `<li><strong>${esc(f.step)}</strong> <span class="small muted">${esc(f.detail)}</span></li>`).join("")}</ol></div></div>
+      <div class="grid g2" style="margin-top:18px"><div><h3>Database architecture</h3><div class="table-wrap"><table><thead><tr><th>Table</th><th class="n">Rows</th></tr></thead><tbody>${s.tables.map((t) => `<tr><td class="mono small">${esc(t.table)}</td><td class="n num">${fmt(t.rows, 0)}</td></tr>`).join("")}</tbody></table></div></div>
+        <div><h3>Technology stack</h3><div class="table-wrap"><table><thead><tr><th>Layer</th><th>Technology</th></tr></thead><tbody>${stack.map((x) => `<tr><td>${esc(x.layer)}</td><td class="mono small">${esc(x.tech)}</td></tr>`).join("")}</tbody></table></div></div></div>
+      <div class="grid g2" style="margin-top:18px"><div><h3>Data preprocessing workflow</h3><ol class="steps">${s.preprocessing.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></div>
+        <div><h3>Machine learning workflow</h3><ol class="steps">${s.ml.map((x) => `<li>${esc(x)}</li>`).join("")}</ol></div></div></section>`;
+  }
+
   // ------------------------------------------------------------------ start
+  if (window.Chart) { Chart.defaults.font.family = cssVar("--f-body"); Chart.defaults.color = cssVar("--muted"); }
+  { // apply the saved theme before any page renders, so the login screen follows it too (default: light)
+    const t0 = lsGet("theme", "light");
+    if (t0 === "system") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", t0);
+  }
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => S.user && route());
   (async () => {
     try { const r = await api("/api/session"); S.user = r.user; } catch { S.user = null; }
