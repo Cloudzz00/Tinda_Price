@@ -409,7 +409,6 @@
           </form>
           <div class="divider">Demo accounts</div>
           <div class="demo-accts">${accts.map(([u, p, r, d]) => `<button type="button" class="demo-acct" data-u="${u}" data-p="${p}"><span class="acct-ic">${icon(ROLE_ICON[u])}</span><span class="acct-text"><strong>${r}</strong><span class="muted small">${d}</span></span><span class="acct-user mono">${u}</span></button>`).join("")}</div>
-          <p class="small muted login-note">${icon("info")}<span>All prices are synthetic, generated for this prototype.</span></p>
         </div>
       </section></div>`;
     // real prices from the public, read-only endpoint; the rest of the board stays behind sign-in
