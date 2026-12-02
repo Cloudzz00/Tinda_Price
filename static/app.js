@@ -392,7 +392,7 @@
         </div>
         <ul class="login-features">${FEATURES.map(([ic, t]) => `<li class="feature"><span class="feature-ic">${icon(ICON_OF[ic] || ic)}</span><strong>${t}</strong></li>`).join("")}</ul>
         <div class="board" aria-label="Bagsakan Price Index, four staple commodities">
-          <div class="board-head"><span class="board-title">${icon("margins")}Bagsakan Price Index</span><span class="pill">Synthetic data</span></div>
+          <div class="board-head"><span class="board-title">${icon("margins")}Bagsakan Price Index</span></div>
           <div class="board-cols"><span>Commodity</span><span class="n">₱/kg</span><span class="n">vs. yesterday</span></div>
           <div id="landing-rows"><div class="board-row board-msg">Loading prices…</div></div>
         </div>
