@@ -500,3 +500,7 @@ tr.click:hover td { background: var(--surface-2); }
 .pub-foot { margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: .8125rem; }
 .pub-foot p { margin: 0 0 6px; max-width: 80ch; }
 @media (max-width: 560px) { .pub-select { flex: 1 1 100%; } .pub-brand span { font-size: .9rem; } }
+
+.login-public { width: 100%; min-height: 44px; border-color: var(--primary); color: var(--primary); }
+.login-public:hover { background: var(--primary-soft); }
+.login-public svg { width: 16px; height: 16px; }
