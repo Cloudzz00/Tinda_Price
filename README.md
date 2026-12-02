@@ -82,6 +82,10 @@ supply shocks hit; retail follows wholesale with a lag.
 | **Architecture** | Live TOGAF ADM repository (below) |
 | **Dataset, Users, Audit Trail, Profile** | Dataset dictionary, account management, every change with who and when |
 
+### Public price page (no account needed)
+
+Open **http://localhost:5000/#prices**, or click "See all of today's prices" under the board on the sign-in page. Anyone can use it, signed in or not: today's wholesale price for every commodity, an estimate of the palengke (retail) price, the change since last week, and the cheapest market, with search (Filipino names like "sibuyas" work), category filters and a per-market view. It reads only `/api/public/prices`, which returns prices and nothing else: no vendor submissions, forecasts, alerts or supply data.
+
 ## Models (`tinda/models.py`)
 
 | Model | Description |

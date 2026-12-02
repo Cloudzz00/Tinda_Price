@@ -23,7 +23,7 @@ import numpy as np
 from . import __version__, analytics, datastore, db, models
 from .db import ROOT
 
-PUBLIC_ENDPOINTS = {"api_login", "api_logout", "api_session", "api_health", "api_landing_board"}
+PUBLIC_ENDPOINTS = {"api_login", "api_logout", "api_session", "api_health", "api_landing_board", "api_public_prices"}
 
 PRINCIPLES = [
     dict(id="P1", name="Single source of truth",

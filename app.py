@@ -86,6 +86,11 @@ def create_app(db_path=None, train=True):
         # public and read-only: the four staple prices shown on the sign-in page
         return jsonify(analytics.landing_board())
 
+    @app.get("/api/public/prices")
+    def api_public_prices():
+        # public and read-only: the consumer price page (#prices) - today's prices only
+        return jsonify(analytics.public_prices())
+
     @app.post("/api/login")
     def api_login():
         data = request.get_json(force=True)

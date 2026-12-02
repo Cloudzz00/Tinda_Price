@@ -73,7 +73,7 @@ def main():
         return r.json
 
     # pages and lists
-    for p in ["/api/meta", "/api/dashboard", "/api/board", "/api/landing/board", "/api/models",
+    for p in ["/api/meta", "/api/dashboard", "/api/board", "/api/landing/board", "/api/public/prices", "/api/models",
               "/api/anomalies?days=120", "/api/anomalies/evaluation", "/api/togaf", "/api/dataset", "/api/audit",
               "/api/catalog/commodities?status=all", "/api/catalog/markets?status=all", "/api/alert-rules",
               "/api/market-reports", "/api/scenarios", "/api/insights?days=90", "/api/market-comparison?commodity_id=0"]:
