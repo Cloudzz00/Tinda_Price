@@ -8,6 +8,8 @@
   // Logo image; the demo build inlines it as a data URI because it ships as one file.
   const LOGO = window.TINDA_LOGO_URL || "/static/logo.png";
   const PHOTO = window.TINDA_PHOTO_URL || "/static/bagsakan-market.jpg";
+  // Filipino names people search with, mapped to the commodity names
+  const SYN = { sibuyas: "onion", bawang: "garlic", kamatis: "tomato", repolyo: "cabbage", baboy: "pork", manok: "chicken", bigas: "rice", itlog: "eggs", isda: "fish", luya: "ginger", sili: "chili", saging: "banana", mangga: "mango", talong: "eggplant", patatas: "potato" };
   const S = { user: null, meta: null, cache: {}, charts: [], sel: { c: 1, m: 1 }, models: null, prefill: null };
   let BUNDLE = null;
   const DEMO_ARRIVALS = []; // arrivals recorded during this visit (demo only)
@@ -357,7 +359,9 @@
   function go(name) { if (location.hash.slice(1) === name) route(); else location.hash = name; }
 
   async function route() {
+    if (location.hash.slice(1) === "prices") return renderPublicPrices();
     if (!S.user) return renderLogin();
+    if (!$("#page")) renderShell(); // coming back from the public price page
     let name = location.hash.slice(1);
     if (!ROUTES[name] || !ROUTES[name].roles.includes(S.user.role)) name = homeFor(S.user.role);
     destroyCharts();
@@ -395,6 +399,7 @@
           <div class="board-head"><span class="board-title">${icon("margins")}Bagsakan Price Index</span></div>
           <div class="board-cols"><span>Commodity</span><span class="n">₱/kg</span><span class="n">vs. yesterday</span></div>
           <div id="landing-rows"><div class="board-row board-msg">Loading prices…</div></div>
+          <a class="board-link" href="#prices">See all of today’s prices, no account needed →</a>
         </div>
       </section>
       <figure class="login-photo"><img src="${PHOTO}" alt="Vegetables on display at a wet market" width="800" height="534"></figure>
@@ -423,6 +428,57 @@
     $("#login-form").addEventListener("submit", (e) => { e.preventDefault(); doLogin($("#lg-user").value.trim(), $("#lg-pass").value); });
     $$(".demo-acct").forEach((b) => b.addEventListener("click", () => doLogin(b.dataset.u, b.dataset.p)));
     $("#lg-toggle").onclick = () => { const p = $("#lg-pass"), show = p.type === "password"; p.type = show ? "text" : "password"; const b = $("#lg-toggle"); b.innerHTML = icon(show ? "eyeOff" : "eye"); b.setAttribute("aria-label", show ? "Hide password" : "Show password"); b.setAttribute("aria-pressed", String(show)); };
+  }
+
+  // ------------------------------------------------------------------ public price page (#prices)
+  // Open to anyone, signed in or not: today's wholesale prices, the estimated palengke price, the week's
+  // change and the cheapest market. It reads only /api/public/prices.
+  async function renderPublicPrices() {
+    destroyCharts();
+    document.title = "Today’s Bagsakan Prices · TINDA-PRICE Bagsakan";
+    app.innerHTML = `<div class="pub"><header class="pub-top"><a class="pub-brand" href="#prices"><img src="${LOGO}" alt="" width="36" height="36"><span>TINDA-PRICE Bagsakan</span></a>
+      <a class="btn primary sm" href="#" id="pub-back">${S.user ? "Back to the app" : "Sign in"}</a></header>
+      <main class="pub-main" id="pub-main"><div class="loading">Loading today’s prices…</div></main></div>`;
+    $("#pub-back").onclick = (e) => { e.preventDefault(); history.pushState(null, "", location.pathname + location.search); route(); };
+    let d;
+    try { d = await api("/api/public/prices"); }
+    catch (e) { $("#pub-main").innerHTML = `<div class="empty"><h2>Prices are unavailable right now</h2><p>${esc(e.message)}</p></div>`; return; }
+    let cat = "All", mk = "", q = "";
+    $("#pub-main").innerHTML = `
+      <section class="pub-hero"><p class="eyebrow-rule">Presyo ngayon · ${fmtDate(d.as_of)}</p>
+        <h1>Today’s bagsakan prices</h1>
+        <p>Wholesale prices from ${d.markets.length} bagsakan markets, with an estimate of what palengke stalls charge. Use them to check whether the price you’re paying is fair, and where each item is cheapest.</p></section>
+      <div class="pub-controls">
+        <label class="pub-search">${icon("search")}<input id="pub-q" type="search" placeholder="Search: sibuyas, kamatis, bangus…" aria-label="Search commodities" autocomplete="off"></label>
+        <select id="pub-m" class="pub-select" aria-label="Market"><option value="">All markets (average)</option>${d.markets.map((m) => `<option value="${m.code}">${esc(m.name)}</option>`).join("")}</select>
+      </div>
+      <div class="chips" id="pub-cats">${["All", ...d.categories].map((c) => `<button class="chip ${c === cat ? "on" : ""}" data-v="${esc(c)}">${esc(c)}</button>`).join("")}</div>
+      <p class="muted small" id="pub-count" aria-live="polite"></p>
+      <div class="pub-grid" id="pub-grid"></div>
+      <footer class="pub-foot"><p><b>Wholesale</b> is the bagsakan price per kilo (eggs per tray of 30) for bulk buyers. <b>Palengke estimate</b> is what retail stalls typically charge for the same item. <span class="up">▲</span> means dearer than a week ago, <span class="down">▼</span> cheaper.</p><p>TINDA-PRICE Bagsakan prototype · prices shown are demo data.</p></footer>`;
+    const trend = (v) => (v == null ? "" : Math.abs(v) < 0.5 ? `<p class="pub-trend flat">■ Steady this week</p>` : `<p class="pub-trend ${v > 0 ? "up" : "down"}">${v > 0 ? "▲ Up" : "▼ Down"} ${fmt(Math.abs(v), 1)}% this week</p>`);
+    const draw = () => {
+      let term = q.trim().toLowerCase(); term = SYN[term] || term;
+      const rows = d.rows.filter((r) => (cat === "All" || r.category === cat) && (!term || (r.name + " " + r.category).toLowerCase().includes(term)));
+      const mName = mk ? d.markets.find((m) => m.code === mk).name : "";
+      $("#pub-count").textContent = `${rows.length} ${rows.length === 1 ? "item" : "items"}${mk ? " at " + mName : ", average of all markets"}`;
+      $("#pub-grid").innerHTML = rows.length ? rows.map((r) => {
+        const here = mk ? r.markets.find((m) => m.code === mk) : null;
+        const price = here ? here.price : r.wholesale, retail = here ? here.retail : r.retail, ch = here ? here.chg_7d : r.chg_7d;
+        const sorted = [...r.markets].sort((a, b) => a.price - b.price);
+        return `<article class="pub-card">
+          <div class="pub-card-head"><div><h3>${esc(r.name)}</h3><p class="muted small">${esc(r.category)} · per ${esc(r.unit)}</p></div>${spark(r.spark)}</div>
+          <div class="pub-price"><span class="pub-amt">${peso(price)}</span><span class="muted small">wholesale${here ? " at " + esc(here.code) : ""}</span></div>
+          ${trend(ch)}
+          <dl class="pub-facts"><dt>Palengke estimate</dt><dd>${peso(retail, 0)}</dd><dt>Cheapest at</dt><dd>${esc(r.cheapest.name)}<span class="pub-sub">${peso(r.cheapest.price)}</span></dd></dl>
+          <details><summary>Prices at all ${r.markets.length} markets</summary><table class="pub-table"><tbody>${sorted.map((m, k) => `<tr><td>${esc(m.name)}${k === 0 ? ' <span class="pill good">cheapest</span>' : ""}</td><td class="n">${peso(m.price)}</td></tr>`).join("")}</tbody></table></details>
+        </article>`;
+      }).join("") : `<div class="empty">No items match “${esc(q)}”. Try another name or category.</div>`;
+    };
+    draw();
+    $("#pub-q").oninput = (e) => { q = e.target.value; draw(); };
+    $("#pub-m").onchange = (e) => { mk = e.target.value; draw(); };
+    $$("#pub-cats .chip").forEach((b) => (b.onclick = () => { cat = b.dataset.v; $$("#pub-cats .chip").forEach((x) => x.classList.toggle("on", x === b)); draw(); }));
   }
 
   // ------------------------------------------------------------------ shell
@@ -470,7 +526,7 @@
     $("#theme-btn").onclick = () => { const t = themes[(themes.indexOf(lsGet("theme", "light")) + 1) % 3]; lsSet("theme", t); applyTheme(t); route(); };
     // search
     const q = $("#q"), res = $("#q-res");
-    const syn = { sibuyas: "onion", bawang: "garlic", kamatis: "tomato", repolyo: "cabbage", baboy: "pork", manok: "chicken", bigas: "rice", itlog: "eggs", isda: "fish", luya: "ginger", sili: "chili", saging: "banana", mangga: "mango", talong: "eggplant", patatas: "potato" };
+    const syn = SYN;
     let hi = 0;
     const matches = () => { let t = q.value.trim().toLowerCase(); if (!t) return []; t = syn[t] || t; return S.meta.commodities.filter((c) => (c.name + " " + c.category + " " + c.code).toLowerCase().includes(t)).slice(0, 8); };
     const pick = (c) => { S.sel.c = c.id; lsSet("selC", c.id); q.value = ""; res.hidden = true; go("commodity"); };
@@ -1705,6 +1761,6 @@
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => S.user && route());
   (async () => {
     try { const r = await api("/api/session"); S.user = r.user; } catch { S.user = null; }
-    if (S.user) boot(); else renderLogin();
+    if (S.user) boot(); else route();
   })();
 })();
