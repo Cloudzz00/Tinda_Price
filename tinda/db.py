@@ -1,9 +1,9 @@
 """Centralized SQLite repository (TOGAF Phase C - Data Architecture).
 
-Every module reads and writes through this one database: markets,
-commodities, daily bagsakan prices, market events, users, the store's
-own item list, vendor price reports, watchlists, the audit trail, and
-the trained-model cache.
+Every module reads and writes through this one database: bagsakan markets,
+commodities, daily bagsakan prices, supply arrivals, market events, users,
+vendor price reports, watchlists, alert rules and their reviews, dataset
+uploads, the audit trail, and the trained-model cache.
 """
 import os
 import sqlite3
@@ -23,7 +23,12 @@ CREATE TABLE IF NOT EXISTS markets (
     lat REAL NOT NULL,
     lon REAL NOT NULL,
     size_index REAL NOT NULL DEFAULT 1.0,
-    note TEXT DEFAULT ''
+    note TEXT DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    municipality TEXT NOT NULL DEFAULT '',
+    province TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active',
+    updated_at TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS commodities (
@@ -33,7 +38,10 @@ CREATE TABLE IF NOT EXISTS commodities (
     category TEXT NOT NULL,
     unit TEXT NOT NULL DEFAULT 'kg',
     typhoon_sensitivity REAL NOT NULL DEFAULT 0.5,
-    retail_markup REAL NOT NULL DEFAULT 0.3
+    retail_markup REAL NOT NULL DEFAULT 0.3,
+    description TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active',
+    updated_at TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS prices (
@@ -54,6 +62,21 @@ CREATE TABLE IF NOT EXISTS prices (
 );
 CREATE INDEX IF NOT EXISTS idx_prices_date ON prices(date);
 
+CREATE TABLE IF NOT EXISTS arrivals (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    commodity_id INTEGER NOT NULL REFERENCES commodities(id),
+    market_id INTEGER NOT NULL REFERENCES markets(id),
+    arrival_date TEXT NOT NULL,
+    quantity REAL NOT NULL,
+    unit TEXT NOT NULL DEFAULT 'kg',
+    quantity_kg REAL NOT NULL,
+    origin TEXT NOT NULL DEFAULT '',
+    recorded_by INTEGER REFERENCES users(id),
+    recorded_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_arrivals_date ON arrivals(arrival_date);
+
 CREATE TABLE IF NOT EXISTS events (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -72,25 +95,6 @@ CREATE TABLE IF NOT EXISTS users (
     display_name TEXT NOT NULL DEFAULT '',
     role TEXT NOT NULL CHECK (role IN ('admin', 'supplier', 'store_owner')),
     market_id INTEGER REFERENCES markets(id)
-);
-
-CREATE TABLE IF NOT EXISTS store_profile (
-    id INTEGER PRIMARY KEY CHECK (id = 1),
-    name TEXT NOT NULL,
-    city TEXT NOT NULL,
-    lat REAL NOT NULL,
-    lon REAL NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS store_items (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    commodity_id INTEGER NOT NULL UNIQUE REFERENCES commodities(id),
-    market_id INTEGER NOT NULL REFERENCES markets(id),
-    selling_price REAL NOT NULL,
-    min_margin_pct REAL NOT NULL DEFAULT 15,
-    target_margin_pct REAL NOT NULL DEFAULT 25,
-    updated_at TEXT NOT NULL,
-    updated_by INTEGER REFERENCES users(id)
 );
 
 CREATE TABLE IF NOT EXISTS price_reports (
@@ -123,6 +127,37 @@ CREATE TABLE IF NOT EXISTS watchlist (
     UNIQUE (user_id, commodity_id, market_id)
 );
 
+CREATE TABLE IF NOT EXISTS alert_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    rule_type TEXT NOT NULL CHECK (rule_type IN ('price_increase', 'price_decrease', 'unusual_movement',
+                                                  'supply_decrease', 'market_difference')),
+    commodity_id INTEGER REFERENCES commodities(id),
+    market_id INTEGER REFERENCES markets(id),
+    threshold REAL NOT NULL,
+    window_days INTEGER NOT NULL DEFAULT 7,
+    active INTEGER NOT NULL DEFAULT 1,
+    created_by INTEGER REFERENCES users(id),
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS alert_reviews (
+    event_key TEXT PRIMARY KEY,
+    reviewed_by INTEGER REFERENCES users(id),
+    reviewed_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS dataset_uploads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    filename TEXT NOT NULL,
+    uploaded_by INTEGER REFERENCES users(id),
+    uploaded_at TEXT NOT NULL,
+    n_rows INTEGER NOT NULL,
+    n_imported INTEGER NOT NULL,
+    summary TEXT NOT NULL,
+    raw_csv TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS audit_log (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     at TEXT NOT NULL,
@@ -137,6 +172,18 @@ CREATE TABLE IF NOT EXISTS model_cache (
     payload TEXT NOT NULL
 );
 """
+
+# columns added after the first release; databases created earlier get them on start-up
+MIGRATIONS = [
+    ("markets", "address", "TEXT NOT NULL DEFAULT ''"),
+    ("markets", "municipality", "TEXT NOT NULL DEFAULT ''"),
+    ("markets", "province", "TEXT NOT NULL DEFAULT ''"),
+    ("markets", "status", "TEXT NOT NULL DEFAULT 'active'"),
+    ("markets", "updated_at", "TEXT NOT NULL DEFAULT ''"),
+    ("commodities", "description", "TEXT NOT NULL DEFAULT ''"),
+    ("commodities", "status", "TEXT NOT NULL DEFAULT 'active'"),
+    ("commodities", "updated_at", "TEXT NOT NULL DEFAULT ''"),
+]
 
 
 @contextmanager
@@ -154,6 +201,13 @@ def connect(db_path=None):
 def init_db(db_path=None):
     with connect(db_path) as conn:
         conn.executescript(SCHEMA)
+        for table, column, decl in MIGRATIONS:
+            cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+            if column not in cols:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+                if (table, column) == ("markets", "municipality"):
+                    # existing rows: the old city / region columns are the municipality / province
+                    conn.execute("UPDATE markets SET municipality = city, province = region")
 
 
 def rows(sql, params=(), db_path=None):

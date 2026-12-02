@@ -66,12 +66,24 @@ class Store:
 
 
 def _build(db_path=None) -> Store:
-    markets = db.rows("SELECT * FROM markets ORDER BY id", db_path=db_path)
-    commodities = db.rows("SELECT * FROM commodities ORDER BY id", db_path=db_path)
+    markets = db.rows("SELECT * FROM markets WHERE status = 'active' ORDER BY id", db_path=db_path)
+    commodities = db.rows("SELECT * FROM commodities WHERE status = 'active' ORDER BY id", db_path=db_path)
     with db.connect(db_path) as conn:
         df = pd.read_sql_query(
             "SELECT market_id, commodity_id, date, price_low, price_high, price_avg, retail_price, "
             "volume_kg, typhoon_signal, typhoon_name, is_holiday, event FROM prices", conn)
+    # Analytics universe: active markets and commodities with (nearly) the full price history. A market or
+    # commodity registered on the admin pages has no history yet, so it stays out of the cube until a dataset
+    # upload brings its history in. Without this filter the full-coverage days would collapse to nothing.
+    if len(df):
+        counts = df.groupby(["market_id", "commodity_id"]).size()
+        ref = counts.max()
+        per_m = counts.groupby(level="market_id").median()
+        per_c = counts.groupby(level="commodity_id").median()
+        markets = [m for m in markets if per_m.get(m["id"], 0) >= 0.9 * ref]
+        commodities = [c for c in commodities if per_c.get(c["id"], 0) >= 0.9 * ref]
+        keep = df["market_id"].isin({m["id"] for m in markets}) & df["commodity_id"].isin({c["id"] for c in commodities})
+        df = df[keep]
     n_series = len(markets) * len(commodities)
     counts = df.groupby("date").size()
     full_dates = sorted(counts[counts >= n_series].index)
