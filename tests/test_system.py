@@ -433,5 +433,22 @@ class SecurityTests(Base):
         self.assertEqual(d["score"]["requirements_verified"], d["score"]["requirements_total"])
 
 
+class PublicPriceTests(Base):
+    def test_public_prices_open_without_login(self):
+        r = self.client().get("/api/public/prices")
+        self.assertEqual(r.status_code, 200)
+        d = r.json
+        self.assertEqual(len(d["rows"]), 36)
+        row = d["rows"][0]
+        self.assertEqual(row["cheapest"]["price"], min(m["price"] for m in row["markets"]))
+        self.assertGreater(row["retail"], 0)
+
+    def test_public_prices_expose_only_prices(self):
+        d = self.client().get("/api/public/prices").json
+        text = str(d).lower()
+        for private in ("volume", "forecast", "z_score", "verdict", "reported_by", "alert", "username"):
+            self.assertNotIn(private, text, private)
+
+
 if __name__ == "__main__":
     unittest.main()

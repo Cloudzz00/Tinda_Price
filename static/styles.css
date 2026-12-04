@@ -804,3 +804,44 @@ tr.click:hover td { background: var(--glass-hover); }
 
 /* scrollbars in the sidebar and the dropdown lists are hidden until you scroll them */
 .side-nav.is-scrolling, .gsel-list.is-scrolling { scrollbar-color: var(--line-strong) transparent; }
+/* ---------- public price page (#prices): open to anyone, phone first */
+.board-link { display: block; padding: 12px 18px; border-top: 1px solid #ECE9D9; font-weight: 600; font-size: .8125rem; color: var(--l-forest, #174A37); text-decoration: none; }
+.board-link:hover { background: #F3F1E4; text-decoration: underline; }
+.pub { min-height: 100vh; background: var(--bg); color: var(--fg); }
+.pub-top { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 10; display: flex; align-items: center; justify-content: space-between; gap: 12px; background: var(--surface); border-bottom: 1px solid var(--line); padding-block: 10px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.pub-brand { display: flex; align-items: center; gap: 10px; text-decoration: none; color: var(--fg); font: 800 1rem var(--f-display); }
+.pub-brand img { border-radius: 8px; }
+.pub-main { max-width: 1180px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; padding-block: 28px 48px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+.pub-hero { display: flex; flex-direction: column; gap: 8px; }
+.pub-hero h1 { font: 800 clamp(1.7rem, 4vw, 2.4rem)/1.1 var(--f-display); letter-spacing: -.02em; margin: 0; text-wrap: balance; }
+.pub-hero p { margin: 0; color: var(--fg-2); max-width: 65ch; font-size: 1rem; }
+.pub-controls { display: flex; flex-wrap: wrap; gap: 10px; }
+.pub-search { position: relative; flex: 1 1 260px; display: flex; align-items: center; }
+.pub-search svg { position: absolute; left: 12px; width: 17px; height: 17px; color: var(--muted); pointer-events: none; }
+.pub-search input, .pub-select { width: 100%; min-height: 44px; padding: 10px 12px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--surface); color: var(--fg); font: inherit; }
+.pub-search input { padding-left: 38px; }
+.pub-select { width: auto; flex: 0 1 260px; }
+.pub-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; align-items: start; }
+.pub-card { min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg); padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.pub-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.pub-card-head h3 { margin: 0; font: 700 1.02rem/1.25 var(--f-display); }
+.pub-card-head p { margin: 2px 0 0; }
+.pub-price { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.pub-amt { font: 800 1.7rem/1 var(--f-display); font-variant-numeric: tabular-nums; letter-spacing: -.02em; }
+.pub-trend { margin: 0; font-size: .85rem; font-weight: 600; }
+.pub-facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 0; padding-top: 10px; border-top: 1px solid var(--line); font-size: .85rem; }
+.pub-facts dt { color: var(--muted); }
+.pub-facts dd { margin: 0; text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pub-sub { display: block; font-weight: 500; color: var(--muted); }
+.pub-card details { font-size: .85rem; }
+.pub-card summary { cursor: pointer; color: var(--primary); font-weight: 600; padding-block: 4px; }
+.pub-table { width: 100%; border-collapse: collapse; margin-top: 6px; }
+.pub-table td { padding: 6px 0; border-top: 1px solid var(--line); }
+.pub-table td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pub-foot { margin-top: 12px; padding-top: 16px; border-top: 1px solid var(--line); color: var(--muted); font-size: .8125rem; }
+.pub-foot p { margin: 0 0 6px; max-width: 80ch; }
+@media (max-width: 560px) { .pub-select { flex: 1 1 100%; } .pub-brand span { font-size: .9rem; } }
+
+.login-public { width: 100%; min-height: 44px; border-color: var(--primary); color: var(--primary); }
+.login-public:hover { background: var(--primary-soft); }
+.login-public svg { width: 16px; height: 16px; }

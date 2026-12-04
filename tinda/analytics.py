@@ -221,6 +221,29 @@ def landing_board(db_path=None):
                                         for n in LANDING_NAMES if n in rows])
 
 
+def public_prices(db_path=None):
+    """The public price page: today's wholesale price, the estimated palengke (retail) price, the week's
+    change and where each commodity is cheapest. Read-only and open to anyone: nothing about vendors,
+    submissions, forecasts, alerts or supply leaves through here."""
+    st = datastore.get(db_path)
+    b = board(db_path)
+    by_id = {m["id"]: m for m in st.markets}
+    rows = []
+    for r in b["rows"]:
+        i = st.c_index(r["id"])
+        retail = np.nanmean(st.retail[i, :, -1])
+        cheap, dear = by_id[r["cheapest_market_id"]], by_id[r["dearest_market_id"]]
+        rows.append(dict(
+            id=r["id"], code=r["code"], name=r["name"], category=r["category"], unit=r["unit"],
+            wholesale=r["national"], retail=_r(retail), chg_7d=r["chg_7d"], spark=r["spark"],
+            cheapest=dict(code=cheap["code"], name=cheap["name"], price=r["lowest"]),
+            dearest=dict(code=dear["code"], name=dear["name"], price=r["highest"]),
+            markets=[dict(code=by_id[c["market_id"]]["code"], name=by_id[c["market_id"]]["name"], price=c["avg"],
+                          retail=c["retail"], chg_7d=c["chg_7d"]) for c in r["markets"]]))
+    return dict(as_of=st.as_of, categories=sorted({r["category"] for r in rows}),
+                markets=[{k: m[k] for k in ("code", "name", "city")} for m in st.markets], rows=rows)
+
+
 # ----------------------------------------------------------------------------- bagsakan vendor dashboard
 def vendor_dashboard(user, db_path=None):
     st = datastore.get(db_path)
