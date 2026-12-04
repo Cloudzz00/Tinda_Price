@@ -201,13 +201,17 @@ def connect(db_path=None):
 def init_db(db_path=None):
     with connect(db_path) as conn:
         conn.executescript(SCHEMA)
+        added = set()
         for table, column, decl in MIGRATIONS:
             cols = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
             if column not in cols:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
-                if (table, column) == ("markets", "municipality"):
-                    # existing rows: the old city / region columns are the municipality / province
-                    conn.execute("UPDATE markets SET municipality = city, province = region")
+                added.add((table, column))
+        # Backfill only after every column exists: copying into province while it was still missing
+        # crashed the upgrade of databases created before these columns.
+        if ("markets", "municipality") in added:
+            # existing rows: the old city / region columns are the municipality / province
+            conn.execute("UPDATE markets SET municipality = city, province = region")
 
 
 def rows(sql, params=(), db_path=None):
