@@ -1589,7 +1589,7 @@
     page.innerHTML = `<div class="page-head"><div><div class="eyebrow">Price forecast</div><h1>Price Forecasting</h1><p>Estimates where the price of one item at one market is heading in the next 7, 14 or 30 days, and how far to trust that estimate. Prices are current up to <strong>${fmtDate(d.as_of)}</strong>.</p></div></div>
       <section class="card howto" aria-label="How to read this page"><h2>How to read this page</h2>
         <div class="grid g3 howto-steps">
-          <div><span class="step-n">1</span><strong>Choose what to check</strong><p class="small muted">Pick an item and a market. The chart and the numbers update for that pair.</p></div>
+          <div><span class="step-n">1</span><strong>Choose what to check</strong><p class="small muted">Pick an item, a market, a method and how far ahead to look, then click <b>Update forecast</b>.</p></div>
           <div><span class="step-n">2</span><strong>Read the chart</strong><p class="small muted">The solid line is the real price. The thick line is the forecast. The shaded band is the likely range.</p></div>
           <div><span class="step-n">3</span><strong>Check the advice</strong><p class="small muted">BUY NOW, WAIT or HOLD sums up the forecast. The lower the typical error, the more you can rely on it.</p></div>
         </div></section>
@@ -1599,7 +1599,8 @@
         <label class="field">Method<select id="f-model">${[["best", `Best for this item: ${FC_NAME[d.best]}`], ...names.map((k) => [k, FC_NAME[k]])].map(([v, l]) => `<option value="${v}" ${v === model ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
         <label class="field">Look ahead<div class="seg" id="f-period">${[7, 14, 30].map((p) => `<button type="button" data-v="${p}" class="${p === period ? "on" : ""}">${p} days</button>`).join("")}</div></label>
         <button class="btn primary" type="submit">Update forecast</button></form>
-        <p class="small muted field-hint" id="f-model-help">${esc(FC_HELP[model] || FC_HELP.best)}</p></section>
+        <p class="small muted field-hint" id="f-model-help">${esc(FC_HELP[model] || FC_HELP.best)}</p>
+        <p class="small fc-pending" id="f-pending" role="status" hidden>You changed the selection. Click <b>Update forecast</b> to see it.</p></section>
       <section class="kpis" id="f-kpis"></section>
       <section class="grid g-main">
         <div class="card"><div class="card-head"><div><h2>Past prices and forecast</h2><p>The solid line is the real price and the thick line is the forecast. The shaded band is the range the price should land in 8 times out of 10. The dashed line shows the model's guesses for the 28 days it never saw, a fair test of how accurate it is.</p></div>
@@ -1624,11 +1625,30 @@
       <details class="card glossary"><summary>What do these words mean?</summary>
         <dl class="kv glossary-list">${FC_GLOSSARY.map(([t, x]) => `<dt>${esc(t)}</dt><dd>${esc(x)}</dd>`).join("")}</dl></details>
       <div class="note-box">Forecasts are estimates from past prices, not guarantees. Real prices can move differently because of weather, typhoons, supply shortfalls, holidays and events the model does not see.</div>`;
-    $("#f-c").onchange = (e) => { S.sel.c = +e.target.value; lsSet("selC", S.sel.c); route(); };
-    $("#f-m").onchange = (e) => { S.sel.m = +e.target.value; lsSet("selM", S.sel.m); route(); };
-    $("#f-model").onchange = (e) => { model = e.target.value; lsSet("fcModel", model); $("#f-model-help").textContent = FC_HELP[model] || FC_HELP.best; draw(); };
-    $("#f-form").onsubmit = (e) => { e.preventDefault(); route(); };
-    bindSeg("f-period", (v) => { period = +v; lsSet("fcPeriod", period); draw(); });
+    // Choices are staged and only applied by the Update forecast button, so the chart always matches
+    // what was last applied, and the note below the form says when the selection hasn't been applied yet.
+    let pending = { c: S.sel.c, m: S.sel.m, model, period };
+    const syncPending = () => {
+      const changed = pending.c !== S.sel.c || pending.m !== S.sel.m || pending.model !== model || pending.period !== period;
+      $("#f-pending").hidden = !changed;
+      $("#f-form").classList.toggle("is-pending", changed);
+    };
+    $("#f-c").onchange = (e) => { pending.c = +e.target.value; syncPending(); };
+    $("#f-m").onchange = (e) => { pending.m = +e.target.value; syncPending(); };
+    $("#f-model").onchange = (e) => { pending.model = e.target.value; $("#f-model-help").textContent = FC_HELP[pending.model] || FC_HELP.best; syncPending(); };
+    bindSeg("f-period", (v) => { pending.period = +v; syncPending(); });
+    $("#f-form").onsubmit = (e) => {
+      e.preventDefault();
+      lsSet("fcModel", pending.model); lsSet("fcPeriod", pending.period);
+      if (pending.c !== S.sel.c || pending.m !== S.sel.m) {
+        // a different item or market needs its own forecast from the server
+        S.sel.c = pending.c; S.sel.m = pending.m; lsSet("selC", S.sel.c); lsSet("selM", S.sel.m);
+        route();
+        return;
+      }
+      model = pending.model; period = pending.period;
+      draw(); syncPending();
+    };
     $("#f-bt").onchange = (e) => { showBt = e.target.checked; draw(); };
     draw();
   }
