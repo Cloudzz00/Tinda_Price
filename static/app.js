@@ -91,6 +91,12 @@
   const ICON_OF = { commodities: "commodity", commodity: "commodity", markets: "sourcing", market: "sourcing",
     supply: "vendor", submissions: "reports", comparison: "margins", insights: "sourcing", scenarios: "simulator" };
   const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] || ""}</svg>`;
+  // product pictures: a real photo per product (static/items, credits in CREDITS.md). The tile colour shows
+  // behind the photo while it loads, and the demo build can supply the photos inline.
+  const ART_TILE = { "Highland Vegetables": "veg-green", "Lowland Vegetables": "veg-lime", "Spices": "spice", "Fruits": "fruit", "Fish & Seafood": "sea", "Meat & Poultry": "meat", "Rice & Grains": "grain", "Eggs": "egg" };
+  const itemImg = (code) => (window.TINDA_ITEM_IMG && window.TINDA_ITEM_IMG[code]) || `/static/items/${code}.jpg`;
+  const itemArt = (code, category, extra = "") =>
+    `<span class="item-art ${ART_TILE[category] || "veg-green"} ${extra}" aria-hidden="true"><img src="${itemImg(code)}" alt="" loading="lazy" onerror="this.remove()"></span>`;
 
   function spark(values, w = 96, h = 26) {
     if (!values || values.length < 2) return "";
@@ -618,7 +624,7 @@
           <a class="board-link" href="#prices">See all of today’s prices, no account needed →</a>
         </div>
       </section>
-      <figure class="login-photo"><img src="${PHOTO}" alt="Vegetables on display at a wet market" width="800" height="534"></figure>
+      <figure class="login-photo"><img src="${PHOTO}" alt="Fresh fruit on display at a wet market" width="1200" height="800"></figure>
       <section class="login-panel">
         <div class="login-card">
           <form id="login-form" novalidate>
@@ -685,6 +691,7 @@
         const price = here ? here.price : r.wholesale, retail = here ? here.retail : r.retail, ch = here ? here.chg_7d : r.chg_7d;
         const sorted = [...r.markets].sort((a, b) => a.price - b.price);
         return `<article class="pub-card">
+          ${itemArt(r.code, r.category, "lg")}
           <div class="pub-card-head"><div><h3>${esc(r.name)}</h3><p class="muted small">${esc(r.category)} · per ${esc(r.unit)}</p></div>${spark(r.spark)}</div>
           <div class="pub-price"><span class="pub-amt">${peso(price)}</span><span class="muted small">wholesale${here ? " at " + esc(here.code) : ""}</span></div>
           ${trend(ch)}
@@ -903,7 +910,7 @@
         <span class="car-meta"><span class="car-name">Bagsakan Price Index</span><span class="car-cat">All ${k.commodities} commodities</span></span>
         <span class="car-foot"><span class="car-price">${fmt(k.bpi, 1)}</span>${chg(k.bpi_7d)}</span></button>`;
     const comCard = (m, i) => `<button class="car-item${commodity === m.id ? " on" : ""}" type="button" data-c="${m.id}" style="--i:${i + 1}" aria-pressed="${commodity === m.id}">
-        <span class="car-thumb">${spark(m.spark, 180, 84)}</span>
+        ${itemArt(m.code, m.category, "car-bg")}<span class="car-thumb">${spark(m.spark, 180, 84)}</span>
         <span class="car-meta"><span class="car-name" title="${esc(m.name)}">${esc(m.name)}</span><span class="car-cat">${esc(m.category)}</span></span>
         <span class="car-foot"><span class="car-price">${peso(m.price)}<small> /${esc(m.unit)}</small></span>${chg(m.chg_7d)}</span></button>`;
     page.innerHTML = `
@@ -912,6 +919,7 @@
         <div class="page-actions"><a class="btn sm" href="#board">Price board</a><a class="btn sm" href="#alerts">Price alerts</a><a class="btn sm" href="#forecast">Forecast lab</a></div></div>
       <section class="grid g-featured">
         <article class="card featured" aria-labelledby="chart-title">
+          <div class="feat-bg" id="feat-bg" aria-hidden="true"></div>
           <div class="featured-head">
             <div>
               <div class="featured-kicker"><span class="pill accent" id="f-kind">Featured</span><span id="f-cat"></span><span aria-hidden="true">·</span><span id="f-market"></span></div>
@@ -1016,6 +1024,9 @@
       if (!page.isConnected) return;
       chart && chart.destroy(); S.charts = S.charts.filter((c) => c !== chart);
       const n = cd.dates.length;
+      // the card's background: the selected product's photo, or the market photo for the all-commodity index
+      const bg = $("#feat-bg");
+      if (bg) bg.innerHTML = cd.mode === "index" ? `<img src="${PHOTO}" alt="">` : itemArt(cd.commodity.code, cd.commodity.category, "feat");
       if (cd.mode === "index") {
         const v = cd.values, last = v[v.length - 1], prev = v[v.length - 2];
         $("#f-kind").textContent = "Price index";
@@ -1108,7 +1119,7 @@
       if (sortFns[sort]) rows.sort(sortFns[sort]);
       const common = `<th>Commodity</th><th class="n">Overall average</th><th>30-day trend</th><th class="n">1-day change</th><th class="n">7-day change</th>`;
       $("#b-head").innerHTML = `<tr>${common}${view === "summary" ? summaryHead.map((h) => `<th class="n">${h}</th>`).join("") : d.markets.map((m) => `<th class="n mk" title="${esc(m.name)}">${esc(m.name)}</th>`).join("")}</tr>`;
-      $("#b-body").innerHTML = rows.map((r) => `<tr class="click" data-c="${r.id}"><td><strong>${esc(r.name)}</strong><div class="muted small">${esc(r.category)} · per ${esc(r.unit)}</div></td>
+      $("#b-body").innerHTML = rows.map((r) => `<tr class="click" data-c="${r.id}"><td><div class="item-cell">${itemArt(r.code, r.category)}<div><strong>${esc(r.name)}</strong><div class="muted small">${esc(r.category)} · per ${esc(r.unit)}</div></div></div></td>
         <td class="n num"><strong>${fmt(r.overall_avg)}</strong></td><td>${spark(r.spark)}</td><td class="n">${chg(r.chg_1d)}</td><td class="n">${chg(r.chg_7d)}</td>
         ${view === "summary"
           ? [r.lowest, r.highest, r.overall_avg, r.difference, r.previous, r.current].map((v) => `<td class="n num">${peso(v)}</td>`).join("") + `<td class="n small">${shortDate(r.last_updated)}</td><td class="n small">per ${esc(r.unit)}</td>`
@@ -1221,7 +1232,7 @@
     const rows = () => {
       const items = L.items.filter((c) => (status === "all" || c.status === status) && (!cat || c.category === cat)
         && (!q || `${c.name} ${c.code} ${c.category}`.toLowerCase().includes(q.toLowerCase())));
-      $("#c-body").innerHTML = items.length ? items.map((c) => `<tr><td><strong>${esc(c.name)}</strong><div class="muted small mono">${esc(c.code)}</div></td><td>${esc(c.category)}</td><td>${esc(c.unit)}</td>
+      $("#c-body").innerHTML = items.length ? items.map((c) => `<tr><td><div class="item-cell">${itemArt(c.code, c.category)}<div><strong>${esc(c.name)}</strong><div class="muted small mono">${esc(c.code)}</div></div></div></td><td>${esc(c.category)}</td><td>${esc(c.unit)}</td>
         <td class="n num">${c.price == null ? '<span class="muted">no prices yet</span>' : peso(c.price) + `<div class="muted small">${shortDate(c.last_date)} · ${c.markets} markets</div>`}</td>
         <td>${c.in_analytics ? '<span class="pill good">in analytics</span>' : '<span class="pill">no history yet</span>'}</td><td>${activeStatus(c.status)}</td>
         <td class="n">${rowActions(`<button class="btn sm" data-view="${c.id}">View</button>${admin ? `<button class="btn sm" data-edit="${c.id}">Edit</button><button class="btn sm" data-arch="${c.id}">${c.status === "active" ? "Archive" : "Restore"}</button>` : ""}`)}</td></tr>`).join("")
@@ -1276,7 +1287,7 @@
       : "This commodity has no full price history in the dataset yet, so forecasts, comparisons and the price board don't include it. Recorded prices appear in the history below.";
     page.innerHTML = `<div class="page-head"><div><div class="eyebrow">${esc(c.category)} · per ${esc(c.unit)} · ${esc(c.status)}</div><h1>${esc(c.name)}</h1><p>${head}</p></div>
       <div class="toolbar"><select class="input" id="c-sel" aria-label="Commodity">${optionsByCategory(list, id)}</select>${analytic ? `<button class="btn" id="c-watch">Watch price</button>` : ""}${isAdmin() ? '<button class="btn" id="c-edit">Edit details</button>' : ""}</div></div>
-      <section class="card"><div class="card-head"><h2>Details</h2></div><dl class="kv">
+      <section class="card item-card"><div class="item-bg">${itemArt(c.code, c.category, "xl")}</div><div class="card-head"><h2>Details</h2></div><dl class="kv">
         <dt>Commodity code</dt><dd class="mono">${esc(c.code)}</dd><dt>Category</dt><dd>${esc(c.category)}</dd><dt>Unit</dt><dd>${esc(c.unit)}</dd>
         <dt>Status</dt><dd>${activeStatus(c.status)}</dd><dt>Description</dt><dd>${c.description ? esc(c.description) : '<span class="muted">Not yet written</span>'}</dd>
         <dt>Latest recorded date</dt><dd>${info.as_of ? fmtDate(info.as_of) : '<span class="muted">No prices yet</span>'}</dd>

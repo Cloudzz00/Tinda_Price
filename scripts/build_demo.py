@@ -146,6 +146,10 @@ def main():
     # the demo ships as a single file, so the logo travels inside it as a data URI
     logo = "data:image/png;base64," + base64.b64encode((ROOT / "static" / "logo.png").read_bytes()).decode()
     photo = "data:image/jpeg;base64," + base64.b64encode((ROOT / "static" / "bagsakan-market.jpg").read_bytes()).decode()
+    # the product photos travel inside the file too, so the demo shows them without a server
+    items = {f.stem: "data:image/jpeg;base64," + base64.b64encode(f.read_bytes()).decode()
+             for f in sorted((ROOT / "static" / "items").glob("*.jpg"))}
+    items_js = json.dumps(items)
     page = f"""<meta charset="utf-8">
 <title>TINDA-PRICE Bagsakan</title>
 <meta name="claude:viewport-fit-sides" content="cover">
@@ -157,7 +161,7 @@ def main():
 </style>
 <div id="app"><div class="loading">Loading TINDA-PRICE Bagsakan…</div></div>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
-<script>window.TINDA_DEMO = true; window.TINDA_BUNDLE_URL = "bundle.json"; window.TINDA_LOGO_URL = "{logo}"; window.TINDA_PHOTO_URL = "{photo}";</script>
+<script>window.TINDA_DEMO = true; window.TINDA_BUNDLE_URL = "bundle.json"; window.TINDA_LOGO_URL = "{logo}"; window.TINDA_PHOTO_URL = "{photo}"; window.TINDA_ITEM_IMG = {items_js};</script>
 <script>
 {js}
 </script>
