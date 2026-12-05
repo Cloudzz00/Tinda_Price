@@ -433,6 +433,25 @@ class SecurityTests(Base):
         self.assertEqual(d["score"]["requirements_verified"], d["score"]["requirements_total"])
 
 
+class UpgradeTests(Base):
+    def test_old_database_upgrades(self):
+        """A database created before markets had municipality/province (as in an older checkout or
+        Codespace) must upgrade instead of crashing on start."""
+        import sqlite3
+        path = os.path.join(TMP, "old-schema.db")
+        conn = sqlite3.connect(path)
+        conn.execute("CREATE TABLE markets (id INTEGER PRIMARY KEY AUTOINCREMENT, code TEXT NOT NULL UNIQUE, "
+                     "name TEXT NOT NULL, city TEXT NOT NULL, region TEXT NOT NULL, lat REAL NOT NULL, "
+                     "lon REAL NOT NULL, size_index REAL NOT NULL DEFAULT 1.0, note TEXT DEFAULT '')")
+        conn.execute("INSERT INTO markets (code, name, city, region, lat, lon) "
+                     "VALUES ('BLT', 'Balintawak', 'Quezon City', 'Metro Manila', 14.66, 121.0)")
+        conn.commit()
+        conn.close()
+        db.init_db(path)
+        row = db.one("SELECT municipality, province FROM markets WHERE code = 'BLT'", db_path=path)
+        self.assertEqual(row, {"municipality": "Quezon City", "province": "Metro Manila"})
+
+
 class PublicPriceTests(Base):
     def test_public_prices_open_without_login(self):
         r = self.client().get("/api/public/prices")

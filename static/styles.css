@@ -938,3 +938,8 @@ tr.click:hover td { background: var(--glass-hover); }
    opacity animate. Content is always fully visible: there is no scroll-linked fade or slide. */
 .card, .kpis, .stat-trio, .pub-card, .pub-foot { -webkit-backdrop-filter: none; backdrop-filter: none; }
 .login .card, .login .login-card { -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+
+/* Price Forecasting: a staged selection that has not been applied yet */
+.fc-pending { margin: 8px 0 0; padding: 8px 12px; border-radius: var(--r); background: var(--warn-soft); color: var(--fg); }
+.fc-pending b { color: var(--fg); }
+#f-period button { white-space: nowrap; }
