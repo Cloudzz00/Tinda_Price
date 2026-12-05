@@ -66,8 +66,10 @@
   --glass-sheen: linear-gradient(180deg, rgba(255, 255, 255, .10) 0, rgba(255, 255, 255, 0) 150px);
   --glass-list: rgba(34, 28, 20, .66);
   --glass-list-tint: linear-gradient(160deg, rgba(197, 240, 74, .08), rgba(255, 255, 255, 0) 60%);
-  --f-display: "Inter", "Segoe UI", system-ui, sans-serif;
-  --f-body: "Inter", "Segoe UI", system-ui, sans-serif;
+  --f-display: "Figtree", "Segoe UI", system-ui, sans-serif;
+  --f-body: "Figtree", "Segoe UI", system-ui, sans-serif;
+  /* the sign-in headline: a bold retro display face (Caprasimo, a free Cooper-style face) */
+  --f-hero: "Caprasimo", "Cooper Black", "Segoe UI", Georgia, serif;
   --r-lg: 20px;
   --r: 12px;
   --r-sm: 10px;
@@ -274,7 +276,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .popover .menu a, .popover .menu button { display: block; width: 100%; text-align: left; padding: 10px 12px; border: 0; border-radius: var(--r-sm); background: none; color: var(--fg); text-decoration: none; cursor: pointer; font-size: .875rem; }
 .popover .menu a:hover, .popover .menu button:hover { background: var(--surface-2); }
 .rel { position: relative; }
-.page { padding: 8px 28px 52px; padding-left: max(28px, env(safe-area-inset-left, 0px)); padding-right: max(28px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 20px; width: 100%; min-width: 0; }
+.page { padding: 22px 28px 52px; padding-left: max(28px, env(safe-area-inset-left, 0px)); padding-right: max(28px, env(safe-area-inset-right, 0px)); display: flex; flex-direction: column; gap: 20px; width: 100%; min-width: 0; }
 .page-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 14px 20px; }
 .page-head .eyebrow { margin-bottom: 6px; }
 .page-head p { margin: 8px 0 0; color: var(--muted); max-width: 72ch; font-size: .9rem; }
@@ -284,7 +286,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 /* ---------- building blocks */
 .card { background: var(--glass-rim) border-box, var(--glass-sheen) padding-box, var(--glass-fill) padding-box; border: 1px solid transparent; border-radius: var(--r-lg); padding: 20px 22px; min-width: 0; -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-hi), var(--glass-shadow); }
 .card-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 10px 16px; margin-bottom: 16px; }
-.card-head p { margin: 4px 0 0; font-size: .8125rem; color: var(--muted); }
+.card-head p { margin: 6px 0 0; font-size: .8125rem; color: var(--muted); }
 .card-head > a { font-size: .8125rem; font-weight: 600; white-space: nowrap; }
 .grid { display: grid; gap: 20px; }
 .g2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -522,65 +524,120 @@ a.pill:hover { filter: brightness(1.08); }
 .gantt .track { position: relative; height: 16px; background: var(--surface-2); border-radius: var(--pill); }
 .gantt .bar { position: absolute; top: 0; bottom: 0; border-radius: var(--pill); }
 
-/* ---------- login: the dark frame, bagsakan photo on the right, sign-in card over it */
-.login { position: relative; min-height: 100vh; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, .9fr); background: transparent; overflow: clip; }
-.login-art { position: relative; z-index: 1; min-width: 0; min-height: 100vh; padding: 40px clamp(28px, 4.4vw, 76px) 44px; display: flex; flex-direction: column; gap: 30px; }
-.login-art .brand-mark { width: 48px; height: 48px; }
-.login-art .brand-name { font-size: 1.1rem; color: var(--fg); }
-.login-art .brand-sub { color: var(--muted); }
-.login-copy h1 { font: 700 clamp(2.4rem, 4.4vw, 4rem)/1.04 var(--f-display); letter-spacing: -.035em; max-width: 17ch; color: var(--fg); margin: 0; }
-.login-copy h1 .hl { color: var(--primary-text); }
-.login-copy p { margin: 22px 0 0; max-width: 44ch; color: var(--fg-2); font-size: 1rem; line-height: 1.6; }
-.login-photo { position: absolute; top: 0; right: 0; bottom: 0; width: 60%; margin: 0; z-index: 0; -webkit-mask-image: linear-gradient(90deg, transparent 0%, #000 20%); mask-image: linear-gradient(90deg, transparent 0%, #000 20%); }
-.login-photo img { width: 100%; height: 100%; object-fit: cover; object-position: 62% 50%; display: block; filter: saturate(.85) brightness(.78); }
-.login-photo::after { content: ""; position: absolute; inset: 0; background: linear-gradient(90deg, color-mix(in srgb, var(--bg) 55%, transparent) 0%, transparent 44%); }
-.login-features { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.feature { display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 2px 10px; text-align: center; border-left: 1px solid var(--line-strong); min-width: 0; font-size: .8125rem; line-height: 1.3; color: var(--fg-2); }
-.feature:first-child { border-left: 0; }
-.feature strong { font-weight: 600; color: var(--fg); }
-.feature-ic { color: var(--primary-text); display: grid; place-items: center; }
-.feature-ic svg { width: 26px; height: 26px; stroke-width: 1.6; }
-.board { margin-top: auto; width: 100%; max-width: 560px; background: var(--glass-rim) border-box, var(--glass-sheen) padding-box, var(--glass-fill) padding-box; border: 1px solid transparent; -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border-radius: var(--r-lg); overflow: hidden; box-shadow: var(--glass-hi), var(--glass-shadow); font-size: .875rem; color: var(--fg-2); }
-.board-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 15px 18px; color: var(--fg); font: 600 1rem var(--f-display); }
-.board-title { display: inline-flex; align-items: center; gap: 10px; }
-.board-title svg { width: 18px; height: 18px; color: var(--primary-text); }
-.board-head .pill { background: var(--primary-soft); color: var(--primary-text); font: 600 .75rem var(--f-body); }
-.board-cols, .board-row { display: grid; grid-template-columns: minmax(0, 1fr) 90px 124px; gap: 10px; align-items: center; padding-inline: 18px; }
-.board-cols { padding-block: 10px; border-bottom: 1px solid var(--line); font-size: .78rem; font-weight: 500; color: var(--muted); }
-.board-row { padding-block: 12px; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
-.board .n { text-align: right; }
-.board-row .n:last-child { font-weight: 600; }
-.board-msg { display: block; padding-block: 16px; color: var(--muted); }
-.login-card { width: 100%; max-width: 440px; background: var(--glass-rim) border-box, var(--glass-fill-strong) padding-box; border: 1px solid transparent; border-radius: var(--r-lg); padding: 32px 30px 26px; -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-hi), var(--glass-shadow); display: flex; flex-direction: column; gap: 20px; }
+/* ---------- login: liquid glass over the bagsakan photo. The photo is the backdrop. The nav, price index and sign-in card are glass, so they blur and tint the market behind them. */
+.login { position: relative; z-index: 0; isolation: isolate; min-height: 100vh; display: flex; flex-direction: column; overflow-x: clip; }
+.login-bg { position: fixed; inset: 0; z-index: -1; pointer-events: none; animation: fade .9s ease both; }
+.login-bg img { width: 100%; height: 100%; object-fit: cover; object-position: 62% 50%; display: block; filter: saturate(.92) brightness(.84); }
+.login-bg::before { content: ""; position: absolute; inset: 0;
+  background: radial-gradient(60vmax 45vmax at 0% 100%, rgba(197, 240, 74, .34), transparent 65%), radial-gradient(40vmax 30vmax at 100% 0%, rgba(226, 182, 91, .22), transparent 65%); }
+.login-bg::after { content: ""; position: absolute; inset: 0;
+  background:
+    linear-gradient(90deg, color-mix(in srgb, var(--bg) 84%, transparent) 0%, color-mix(in srgb, var(--bg) 46%, transparent) 40%, color-mix(in srgb, var(--bg) 4%, transparent) 80%),
+    linear-gradient(180deg, transparent 66%, color-mix(in srgb, var(--bg) 70%, transparent) 100%); }
+
+/* light mode: a green-tinted veil behind the copy and the price index, so the text stays readable over the photo */
+:root[data-theme="light"] .login-bg::after { background:
+    linear-gradient(90deg, rgba(227, 245, 216, .92) 0%, rgba(227, 245, 216, .84) 42%, rgba(227, 245, 216, .4) 64%, rgba(227, 245, 216, 0) 90%),
+    linear-gradient(180deg, rgba(227, 245, 216, 0) 66%, rgba(227, 245, 216, .7) 100%); }
+/* top: the glass nav pill with the brand, two links and the theme switch beside it */
+.login-top { position: relative; z-index: 2; width: min(1240px, calc(100% - 48px)); margin: 18px auto 0; display: flex; align-items: center; justify-content: space-between; gap: 14px; animation: fade .5s ease both; }
+.login-nav { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 7px 8px 7px 12px; border-radius: var(--pill); background: var(--glass-rim) border-box, var(--glass-sheen) padding-box, var(--glass-fill) padding-box; border: 1px solid transparent; -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-hi), var(--glass-shadow); }
+.login-nav .brand { padding: 0 10px 0 4px; color: var(--fg); text-decoration: none; }
+.login-nav .brand-text { display: flex; flex-direction: column; min-width: 0; }
+.login-nav .brand-name, .login-nav .brand-sub { display: block; }
+.login-nav .sep { width: 1px; height: 28px; background: var(--glass-edge); flex: none; margin: 0 4px; }
+.login-links { display: flex; align-items: center; gap: 2px; }
+.login-links a { height: 38px; display: inline-flex; align-items: center; gap: 8px; padding: 0 16px; border-radius: var(--pill); background: var(--gloss), var(--primary); color: var(--on-primary); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 8px 20px rgba(197, 240, 74, .2); font-weight: 600; font-size: .875rem; text-decoration: none; white-space: nowrap; transition: background-color .2s var(--ease), color .2s var(--ease); }
+.login-links a:hover { background: var(--gloss), var(--primary-hover); color: var(--on-primary); }
+.login-links svg { width: 17px; height: 17px; flex: none; }
+.login-top .icon-btn { width: 46px; height: 46px; background: var(--glass-fill-strong); color: var(--fg); }
+
+.login-main { width: min(1240px, calc(100% - 48px)); margin: 0 auto; flex: 1 0 auto; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 460px); grid-template-areas: "hero panel" "index panel"; grid-template-rows: auto auto; gap: 28px 64px; align-content: center; padding: 26px 0 40px; }
+
+/* hero: badge, headline and lede, set straight on the veil */
+.login-hero { grid-area: hero; display: flex; flex-direction: column; align-items: flex-start; gap: 18px; min-width: 0; animation: rise .5s var(--ease) .04s both; }
+.login-hero h1 { font: 400 clamp(2.2rem, 4vw, 3.5rem)/1.04 var(--f-hero); letter-spacing: -.01em; max-width: 16ch; margin: 0; color: var(--fg); }
+.login-hero h1 .hl { position: relative; color: var(--primary-text); white-space: nowrap; }
+.login-hero h1 .hl::after { content: ""; position: absolute; left: 2%; right: 2%; bottom: .02em; height: .14em; border-radius: 99px; background: var(--primary); opacity: .8; }
+.login-lede { margin: 0; max-width: 46ch; color: var(--fg-2); font-size: 1.02rem; line-height: 1.6; }
+
+/* price index: today's four staples as glass rows, each with its product photo and the day's change */
+.card.login-index { grid-area: index; width: 100%; padding: 0; overflow: hidden; animation: rise .5s var(--ease) .16s both; }
+.index-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 18px 12px; }
+.board-title { display: inline-flex; align-items: center; gap: 10px; margin: 0; font: 700 1.05rem/1.2 var(--f-display); color: var(--fg); }
+.board-title svg { width: 20px; height: 20px; color: var(--primary-text); }
+.index-head .btn { height: 34px; padding: 0 14px; }
+.index-rows { display: flex; flex-direction: column; padding: 0 18px; }
+.index-row { display: grid; grid-template-columns: minmax(0, 1fr) auto 84px; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--glass-edge); min-width: 0; animation: fade .6s ease .24s backwards; }
+.index-item { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.index-item .item-art { width: 36px; height: 36px; border-radius: 10px; }
+.idx-name { font-weight: 600; font-size: .9rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.idx-price { font: 700 1rem/1.1 var(--f-display); font-variant-numeric: tabular-nums; color: var(--fg); white-space: nowrap; text-align: right; }
+.idx-price small { font-size: .7rem; font-weight: 500; letter-spacing: 0; color: var(--muted); margin-left: 3px; }
+.index-row .chg { text-align: right; font-size: .82rem; }
+.index-msg { margin: 0; padding: 18px 0; color: var(--muted); font-size: .875rem; }
+.index-foot { display: flex; align-items: center; gap: 8px; margin: 0; padding: 12px 18px 14px; border-top: 1px solid var(--glass-edge); font-size: .78rem; color: var(--muted); }
+.index-foot i { width: 8px; height: 8px; border-radius: 50%; background: var(--primary); box-shadow: 0 0 0 3px var(--primary-soft); flex: none; }
+#index-asof:empty { display: none; }
+
+/* sign-in card: the most opaque glass, so the form reads on any photo, with a lime glint at the top corner */
+.login-panel { grid-area: panel; align-self: stretch; justify-self: end; width: 100%; max-width: 460px; min-width: 0; animation: rise .5s var(--ease) .1s both; }
+.login-card { position: relative; overflow: hidden; width: 100%; height: 100%; justify-content: center; background: var(--glass-rim) border-box, var(--glass-sheen) padding-box, var(--glass-fill-strong) padding-box; border: 1px solid transparent; border-radius: var(--r-lg); padding: 30px 30px 26px; -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-hi), var(--glass-shadow); display: flex; flex-direction: column; gap: 20px; }
+.login-card::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 200px; background: radial-gradient(120% 100% at 100% 0%, rgba(197, 240, 74, .16), transparent 60%); pointer-events: none; }
+.login-card > * { position: relative; }
+.login-title { display: flex; flex-direction: column; gap: 10px; }
+.login-head { display: flex; align-items: center; gap: 14px; }
+.login-head img { width: 52px; height: 52px; flex: none; }
+.login-title .kicker { margin: 0; font-size: .875rem; font-weight: 600; color: var(--primary-text); }
+.login-title h2 { font: 800 clamp(1.9rem, 2.6vw, 2.25rem)/1.05 var(--f-display); letter-spacing: -.025em; margin: 2px 0 0; }
+.login-title > p { margin: 0; }
 .eyebrow-rule { display: flex; align-items: center; gap: 14px; font-size: .75rem; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: var(--primary-text); }
 .eyebrow-rule::after { content: ""; flex: 1; height: 1px; background: var(--line-strong); }
-.login-title h2 { font: 700 clamp(2rem, 3vw, 2.5rem)/1.1 var(--f-display); letter-spacing: -.025em; margin: 10px 0 8px; }
-.field-label { display: inline-flex; align-items: center; gap: 8px; }
-.field-label svg { width: 16px; height: 16px; color: var(--primary-text); }
-.login-title p { margin: 0; }
 .login-card form { display: flex; flex-direction: column; gap: 16px; }
+.field-label { font-size: .8125rem; font-weight: 500; color: var(--muted); }
 .in-wrap { position: relative; display: block; }
-.in-wrap > svg { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); width: 17px; height: 17px; color: var(--faint); pointer-events: none; }
-.login-card .in-wrap input { width: 100%; height: 46px; padding: 0 46px 0 14px; font-size: .9375rem; }
-.pw-toggle { position: absolute; right: 6px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border: 0; border-radius: 50%; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
+.in-wrap > svg { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; color: var(--faint); pointer-events: none; }
+.login-card .in-wrap input { width: 100%; height: 48px; padding: 0 48px 0 44px; border-radius: var(--pill); font-size: .9375rem; }
+.pw-toggle { position: absolute; right: 7px; top: 50%; transform: translateY(-50%); width: 34px; height: 34px; border: 0; border-radius: 50%; background: none; color: var(--muted); display: grid; place-items: center; cursor: pointer; }
 .pw-toggle:hover { background: var(--surface-2); color: var(--fg); }
 .pw-toggle svg { width: 17px; height: 17px; }
-.login-submit { width: 100%; height: 46px; font-size: .9375rem; }
+.login-submit { width: 100%; height: 48px; font-size: .9375rem; }
 .login-submit svg { width: 18px; height: 18px; }
+.err { color: var(--bad); font-size: .84rem; }
 .divider { display: flex; align-items: center; gap: 12px; font-size: .8125rem; color: var(--muted); }
 .divider::before, .divider::after { content: ""; flex: 1; height: 1px; background: var(--line); }
 .demo-accts { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
-.demo-acct { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 11px 13px; border: 1px solid var(--line); border-radius: var(--r); background: var(--glass-fill-soft); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); cursor: pointer; text-align: left; transition: border-color .18s, background-color .18s, transform .18s var(--ease); }
+.demo-acct { display: flex; align-items: center; gap: 12px; min-width: 0; padding: 11px 13px; border: 1px solid var(--glass-edge); border-radius: var(--r); background: var(--glass-fill-soft); cursor: pointer; text-align: left; transition: border-color .18s, background-color .18s, transform .18s var(--ease); }
 .demo-acct:hover { border-color: var(--primary); background: var(--glass-hover); transform: translateX(2px); }
-.acct-ic { width: 36px; height: 36px; border-radius: 50%; background: var(--primary-soft); color: var(--primary-text); display: grid; place-items: center; flex: none; }
+.acct-ic { width: 38px; height: 38px; border-radius: 50%; display: grid; place-items: center; flex: none; background: var(--primary-soft); color: var(--primary-text); }
+.acct-ic.admin { background: var(--accent-soft); color: var(--accent-strong); }
+.acct-ic.owner { background: var(--info-soft); color: var(--info); }
+.acct-ic.vendor { background: var(--primary-soft); color: var(--primary-text); }
 .acct-ic svg { width: 17px; height: 17px; }
 .acct-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .acct-text strong { font-weight: 600; font-size: .875rem; }
 .acct-text > span { line-height: 1.35; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .acct-user { font-size: .75rem; color: var(--muted); background: var(--input-bg); border-radius: var(--pill); padding: 3px 9px; flex: none; }
-.login-note { margin: 0; display: flex; gap: 8px; align-items: flex-start; }
-.login-note svg { width: 15px; height: 15px; flex: none; margin-top: 2px; }
-.login-panel { position: relative; z-index: 2; grid-column: 2; align-self: center; justify-self: center; width: 100%; max-width: 460px; padding: 40px 24px; min-width: 0; }
+
+
+@media (max-width: 1000px) {
+  .login-top, .login-main { width: min(760px, calc(100% - 32px)); }
+  .login-main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "hero" "panel" "index"; gap: 24px; }
+  .login-panel { justify-self: center; max-width: 480px; }
+}
+@media (max-width: 640px) {
+  .login-nav .brand-text, .login-links a > span { display: none; }
+  .login-links a { padding: 0 12px; }
+  .login-links a svg { width: 18px; height: 18px; }
+}
+@media (max-width: 560px) {
+  .login-top, .login-main { width: calc(100% - 24px); }
+  .login-top { margin-top: 12px; }
+  .login-main { padding-top: 16px; gap: 20px; }
+  .login-hero h1 { font-size: 2.1rem; }
+  .index-row { grid-template-columns: minmax(0, 1fr) auto 70px; }
+  .login-card { padding: 24px 20px 20px; }
+}
 .err { color: var(--bad); font-size: .84rem; }
 
 .toast { position: fixed; bottom: calc(24px + env(safe-area-inset-bottom, 0px)); right: max(24px, env(safe-area-inset-right, 0px)); background: var(--glass-fill-strong); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); color: var(--fg); border: 1px solid var(--glass-edge); padding: 12px 18px; border-radius: var(--r); box-shadow: var(--shadow-frame); z-index: 100; font-size: .86rem; max-width: calc(100vw - 40px); }
@@ -601,12 +658,6 @@ a.pill:hover { filter: brightness(1.08); }
   .g-main, .g-featured { grid-template-columns: minmax(0, 1fr); }
   .adm { grid-template-columns: minmax(0, 1fr); }
   .adm svg { max-width: 420px; margin: 0 auto; }
-  .login { display: flex; flex-direction: column; min-height: 0; }
-  .login-art { min-height: 0; padding: 32px clamp(20px, 4vw, 40px) 36px; gap: 26px; }
-  .login-photo { position: relative; top: auto; right: auto; bottom: auto; order: 2; width: 100%; height: clamp(240px, 40vw, 360px); -webkit-mask-image: linear-gradient(180deg, #000 60%, transparent 100%); mask-image: linear-gradient(180deg, #000 60%, transparent 100%); }
-  .login-photo::after { background: none; }
-  .login-panel { order: 3; width: 100%; max-width: 520px; margin: 0 auto; padding: 28px clamp(20px, 4vw, 40px) 48px; }
-  .board { margin-top: 0; max-width: none; }
 }
 @media (max-width: 1000px) {
   .g2 { grid-template-columns: minmax(0, 1fr); }
@@ -630,7 +681,6 @@ a.pill:hover { filter: brightness(1.08); }
   .top-action span.lbl { display: none; }
   .top-action { width: 42px; padding: 0; justify-content: center; }
   .search { order: 9; flex: 1 0 100%; }
-  .login-panel { padding: 24px max(16px, env(safe-area-inset-left, 0px)) 40px; }
   .login-card { padding: 26px 22px 22px; }
   .search { flex: 1 1 auto; margin-left: 0; max-width: none; }
   .page { padding-block: 16px 44px; padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
@@ -647,11 +697,7 @@ a.pill:hover { filter: brightness(1.08); }
   .kpi.hero .v { font-size: 1.6rem; }
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpis > .kpi:last-child:nth-child(odd) { grid-column: 1 / -1; }
-  .login-copy h1 { font-size: 2.2rem; }
-  .login-features { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 16px; }
-  .feature { border-left: 0; }
   .login-card { padding: 24px 20px 20px; }
-  .board-cols, .board-row { grid-template-columns: minmax(0, 1fr) 64px 96px; }
   .price-now { font-size: 2rem; }
   .car-item { flex-basis: 168px; }
   .stat-trio { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -662,18 +708,12 @@ a.pill:hover { filter: brightness(1.08); }
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes grow { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 @keyframes draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-.page > *, .login-art > *, .login-panel { animation: rise .5s var(--ease) both; }
+.page > * { animation: rise .5s var(--ease) both; }
 .page > :nth-child(2) { animation-delay: .04s; }
 .page > :nth-child(3) { animation-delay: .08s; }
 .page > :nth-child(4) { animation-delay: .12s; }
 .page > :nth-child(5) { animation-delay: .16s; }
 .page > :nth-child(n+6) { animation-delay: .2s; }
-.login-art > :nth-child(2) { animation-delay: .05s; }
-.login-art > :nth-child(3) { animation-delay: .1s; }
-.login-art > :nth-child(4) { animation-delay: .15s; }
-.login-art > :nth-child(n+5) { animation-delay: .2s; }
-.login-panel { animation-delay: .12s; }
-.login-photo { animation: fade .9s ease both; }
 .kpi { animation: fade .6s ease both; }
 .move-fill { transform-origin: left; animation: grow .8s var(--ease) .15s both; }
 .move-fill[style^="right"] { transform-origin: right; }
@@ -735,12 +775,12 @@ tr.click:hover td { background: var(--glass-hover); }
 /* entrances: carousel cards, list rows, popovers and toasts spring in. "backwards" fill keeps hover transforms working afterwards. */
 .car-item { animation: carIn .6s var(--ease) backwards; animation-delay: calc(min(var(--i, 0), 12) * 35ms); }
 @keyframes carIn { from { opacity: 0; transform: translate3d(28px, 0, 0) scale(.96); } to { opacity: 1; transform: none; } }
-.list-row, .outlook-row, .board-row { animation: rowIn .5s var(--ease) backwards; }
-.list-row:nth-child(2), .outlook-row:nth-child(2), .board-row:nth-child(2) { animation-delay: .03s; }
-.list-row:nth-child(3), .outlook-row:nth-child(3), .board-row:nth-child(3) { animation-delay: .06s; }
-.list-row:nth-child(4), .outlook-row:nth-child(4), .board-row:nth-child(4) { animation-delay: .09s; }
-.list-row:nth-child(5), .outlook-row:nth-child(5), .board-row:nth-child(5) { animation-delay: .12s; }
-.list-row:nth-child(n+6), .outlook-row:nth-child(n+6), .board-row:nth-child(n+6) { animation-delay: .15s; }
+.list-row, .outlook-row { animation: rowIn .5s var(--ease) backwards; }
+.list-row:nth-child(2), .outlook-row:nth-child(2) { animation-delay: .03s; }
+.list-row:nth-child(3), .outlook-row:nth-child(3) { animation-delay: .06s; }
+.list-row:nth-child(4), .outlook-row:nth-child(4) { animation-delay: .09s; }
+.list-row:nth-child(5), .outlook-row:nth-child(5) { animation-delay: .12s; }
+.list-row:nth-child(n+6), .outlook-row:nth-child(n+6) { animation-delay: .15s; }
 @keyframes rowIn { from { opacity: 0; transform: translate3d(0, 8px, 0); } to { opacity: 1; transform: none; } }
 @keyframes pop { from { opacity: 0; transform: translate3d(0, -6px, 0) scale(.97); } to { opacity: 1; transform: none; } }
 .popover:not([hidden]), .search-results:not([hidden]) { animation: pop .26s var(--spring) backwards; transform-origin: top right; }
@@ -805,8 +845,6 @@ tr.click:hover td { background: var(--glass-hover); }
 /* scrollbars in the sidebar and the dropdown lists are hidden until you scroll them */
 .side-nav.is-scrolling, .gsel-list.is-scrolling { scrollbar-color: var(--line-strong) transparent; }
 /* ---------- public price page (#prices): open to anyone, phone first */
-.board-link { display: block; padding: 12px 18px; border-top: 1px solid var(--line); font-weight: 600; font-size: .8125rem; color: var(--primary-text); text-decoration: none; }
-.board-link:hover { background: var(--glass-hover); text-decoration: underline; }
 /* public prices page: the same glass system as the app, on the shared gradient background */
 .pub { min-height: 100vh; color: var(--fg); }
 .pub-top { position: sticky; top: 12px; z-index: 10; width: min(1148px, calc(100% - 32px)); margin: 12px auto 0; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 9px 9px 18px; border-radius: var(--pill); background: var(--glass-rim) border-box, var(--glass-sheen) padding-box, var(--glass-fill) padding-box; border: 1px solid transparent; -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: var(--glass-hi), var(--glass-shadow); }
@@ -849,9 +887,6 @@ tr.click:hover td { background: var(--glass-hover); }
 .pub-foot p:last-child { margin: 0; color: var(--muted); }
 @media (max-width: 560px) { .pub-controls .gsel { flex: 1 1 100%; width: 100%; } .pub-brand span { font-size: .9rem; } .pub-top { width: calc(100% - 20px); } .pub-main { width: calc(100% - 20px); padding-top: 24px; } }
 
-.login-public { width: 100%; min-height: 44px; background: var(--glass-fill-strong); border-color: var(--glass-edge); color: var(--fg); font-weight: 600; }
-.login-public:hover { background: var(--glass-hover); border-color: var(--primary); }
-.login-public svg { width: 18px; height: 18px; flex: none; color: var(--primary-text); }
 
 /* product pictures */
 .item-art { display: inline-grid; place-items: center; flex: none; width: 42px; height: 42px; border-radius: 13px; overflow: hidden; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .6), 0 2px 8px rgba(0, 0, 0, .14); }
@@ -897,6 +932,12 @@ tr.click:hover td { background: var(--glass-hover); }
 .featured > :not(.feat-bg) { position: relative; z-index: 1; }
 @media (max-width: 720px) { .featured > .feat-bg { width: 100%; height: 34%; opacity: .5; } }
 
+/* ---------- smooth scrolling. The blur stays on the sticky bars, the sidebar, popovers and the sign-in page, where the
+   background behind them moves or shows detail. Large panels keep their glass fill, rim and highlight but not the
+   blur, because the app's background is smooth behind them and the blur could not be seen. Only transform and
+   opacity animate. Content is always fully visible: there is no scroll-linked fade or slide. */
+.card, .kpis, .stat-trio, .pub-card, .pub-foot { -webkit-backdrop-filter: none; backdrop-filter: none; }
+.login .card, .login .login-card { -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
 
 /* Price Forecasting: a staged selection that has not been applied yet */
 .fc-pending { margin: 8px 0 0; padding: 8px 12px; border-radius: var(--r); background: var(--warn-soft); color: var(--fg); }
