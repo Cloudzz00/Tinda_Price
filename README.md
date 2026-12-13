@@ -17,6 +17,8 @@ models. The previous version (v1) is preserved in [`legacy/`](legacy/).
 
 New to the app? [Read the new-user manual](docs/New_User_Manual.md) or [download the two-page PDF](docs/New_User_Manual.pdf).
 
+For step-by-step instructions by feature and role, see the [illustrated user manual](docs/User_Manual.md) or [printable PDF](docs/User_Manual.pdf).
+
 ## Quick start
 
 ```bash
