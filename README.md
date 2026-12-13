@@ -15,6 +15,8 @@ models. The previous version (v1) is preserved in [`legacy/`](legacy/).
 > geography behaves sensibly, but every number comes from the generator in
 > `data/generate_bagsakan_dataset.py`.
 
+New to the app? [Read the new-user manual](docs/New_User_Manual.md) or [download the two-page PDF](docs/New_User_Manual.pdf).
+
 ## Quick start
 
 ```bash
